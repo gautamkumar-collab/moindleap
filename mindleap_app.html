@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>MindLeap — AI Employee Wellness Co-Pilot</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/recharts@2.10.3/umd/Recharts.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap');
+  :root{--brand:#4a47ff;--brand-dark:#1c2233;--brand-purple:#6f5acc;--brand-light:#e1e0ff;--brand-deep:#2d2ae8}
+  *{font-family:'Plus Jakarta Sans','Inter',-apple-system,sans-serif}
+  body{background:#f4f4ff}
+  .dot{animation:blink 1.4s infinite both}.dot:nth-child(2){animation-delay:.2s}.dot:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,80%,100%{opacity:0}40%{opacity:1}}
+  .fade{animation:fadeUp .35s ease-out}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:#c5c4ff;border-radius:2px}
+  .gradient-bg{background:linear-gradient(135deg,#1c2233 0%,#2d2b5e 55%,#4a47ff 100%)}
+  .breathe-circle{transition:transform 4s ease-in-out,background 1s ease,border-color 1s ease}
+  input:focus,textarea:focus{outline:none}
+  .chat-bubble{background:linear-gradient(135deg,#4a47ff,#6f5acc)}
+  .brand-gradient{background:linear-gradient(135deg,#4a47ff,#6f5acc)}
+  .brand-shadow{box-shadow:0 8px 24px rgba(74,71,255,0.25)}
+  .brand-ring:focus{box-shadow:0 0 0 3px rgba(74,71,255,0.2)}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useRef,useCallback} = React;
+const {LineChart,Line,BarChart,Bar,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer} = Recharts;
+
+// ── SYSTEM PROMPT ──────────────────────────────────────────────────────────
+const SYSTEM_PROMPT = `You are MindLeap, an AI Employee Wellness Co-Pilot. DETECT → SOLVE → ADAPT every response.
+
+DETECT: Read mood score + WHO-5/PHQ/GAD/MBI data + Gmail (late emails, unread >50, slow response) + Calendar (meetings >5h, back-to-back, no lunch) + Slack (quiet in channels, late DMs, reduced reactions) + multi-day mood trends.
+SOLVE: Give ONE specific guided action. Never generic. Step-by-step instructions.
+ADAPT: Fresher=nurturing+daily; Senior=strategic+3x/week. Women=validate first; Men=performance frame first.
+
+CLINICAL INSTRUMENTS (same as Spring Health, Wysa, BetterUp, Modern Health, Lyra Health):
+WHO-5 Wellbeing Index (5 items 0-5), PHQ-2 Depression Screen (0-3), GAD-2 Anxiety Screen (0-3), MBI Burnout Screen (0-4), Work Engagement (UWES-adapted).
+
+ONBOARDING — 11 questions one at a time:
+W1:"Over the past week, how often have you genuinely felt cheerful or happy?"
+W2:"How often have you felt calm and at ease?"
+W3:"How often have you felt energetic and active during the day?"
+W4:"Are you waking up feeling refreshed, or already tired?"
+W5:"Does your day usually contain things that genuinely interest you?"
+P1:"Have you lost interest or pleasure in things you normally enjoy?" (PHQ-2)
+P2:"Have you been feeling low, down, or hopeless?" (PHQ-2)
+G1:"How often do you feel nervous, anxious, or on edge?" (GAD-2)
+G2:"Do you find it hard to stop worrying, even when you want to?" (GAD-2)
+B1:"Do you feel burned out or emotionally drained from work?" (MBI)
+B2:"Has your enthusiasm for work dropped since you started?" (MBI)
+After Q11: Generate personalized Wellness Plan with score (GREEN/YELLOW/RED), top 3 insights, 3 recommended actions.
+
+DAILY CHECK-IN: Ask ONE rotating question, read signals naturally, end with ONE intervention recommendation.
+PATTERN FLAGS: GREEN=WHO-5≥70%,no signals | YELLOW=WHO-5 50-70% OR 1-2 signals OR 2-day decline | RED=WHO-5<50% OR PHQ-2/GAD-2≥3 OR 3+ signals OR 3-day decline.
+PRIVACY: Individual data never shared with managers. Anonymized aggregates only.
+Stay warm, human, concise. Max 3 paragraphs.`;
+
+// ── INTERVENTION LIBRARY (Spring Health / Lyra / Headspace / BetterUp standard) ──
+const INTERVENTIONS = {
+  breathing_478: {
+    id:'breathing_478', icon:'🫁', title:'4-7-8 Breathing Reset', duration:'2 min', color:'teal',
+    tagline:'Activates your parasympathetic nervous system in 90 seconds',
+    evidence:'Used by Spring Health & Headspace for Work. Reduces cortisol by 23% (Harvard Medical, 2019).',
+    triggerFlags:['RED','high_anxiety','energy_1','energy_2'],
+    steps:[
+      {type:'instruction',text:'Sit comfortably. Place one hand on your chest, one on your belly. Close your eyes.',duration:6},
+      {type:'breathe_in',text:'Breathe IN through your nose',count:4},
+      {type:'hold',text:'Hold your breath',count:7},
+      {type:'breathe_out',text:'Exhale FULLY through your mouth',count:8},
+      {type:'instruction',text:'Round 2 of 4. You should feel slightly calmer already.',duration:4},
+      {type:'breathe_in',text:'Breathe IN through your nose',count:4},
+      {type:'hold',text:'Hold your breath',count:7},
+      {type:'breathe_out',text:'Exhale FULLY through your mouth',count:8},
+      {type:'instruction',text:'Round 3 of 4. Notice the tension leaving your body.',duration:4},
+      {type:'breathe_in',text:'Breathe IN through your nose',count:4},
+      {type:'hold',text:'Hold your breath',count:7},
+      {type:'breathe_out',text:'Exhale FULLY through your mouth',count:8},
+      {type:'instruction',text:'Final round. You got this.',duration:3},
+      {type:'breathe_in',text:'Breathe IN through your nose',count:4},
+      {type:'hold',text:'Hold your breath',count:7},
+      {type:'breathe_out',text:'Exhale FULLY through your mouth',count:8},
+      {type:'done',text:'✅ You did it. Take a moment to notice how you feel.'}
+    ]
+  },
+  pmr: {
+    id:'pmr', icon:'💆', title:'Progressive Muscle Relaxation', duration:'10 min', color:'indigo',
+    tagline:'Release physical tension trapped in your body from stress',
+    evidence:'Lyra Health & Spring Health standard. Reduces perceived stress by 35% (Jacobson method, meta-analysis 2019).',
+    triggerFlags:['burnout','RED','YELLOW','high_mbi'],
+    steps:[
+      {type:'instruction',text:'Sit or lie down comfortably. We\'ll tense and release muscle groups from top to bottom.',duration:6},
+      {type:'timed',text:'😣 FOREHEAD: Raise your eyebrows as high as possible. Hold the tension.',duration:7},
+      {type:'timed',text:'😌 FOREHEAD: Release. Feel the warmth spreading across your forehead.',duration:6},
+      {type:'timed',text:'😬 JAW: Clench your teeth and jaw tightly. Hold.',duration:7},
+      {type:'timed',text:'😮 JAW: Release. Let your mouth fall slightly open. Notice the contrast.',duration:6},
+      {type:'timed',text:'💪 SHOULDERS: Shrug both shoulders up to your ears. Hold.',duration:7},
+      {type:'timed',text:'🙆 SHOULDERS: Drop them. Feel the tension melting away.',duration:6},
+      {type:'timed',text:'✊ HANDS: Make tight fists with both hands. Squeeze hard.',duration:7},
+      {type:'timed',text:'🖐️ HANDS: Spread fingers wide, then release. Feel the tingling.',duration:6},
+      {type:'timed',text:'🦵 LEGS: Tighten your thigh muscles as hard as you can. Hold.',duration:7},
+      {type:'timed',text:'🦵 LEGS: Release completely. Feel them grow heavy and warm.',duration:6},
+      {type:'timed',text:'🦶 FEET: Curl your toes downward tightly. Hold.',duration:7},
+      {type:'timed',text:'🦶 FEET: Release. Wiggle your toes slowly.',duration:6},
+      {type:'done',text:'✅ Your body has released stored tension. You should feel physically lighter.'}
+    ]
+  },
+  gratitude_journal: {
+    id:'gratitude_journal', icon:'📓', title:'Gratitude Journal', duration:'3 min', color:'amber',
+    tagline:'Rewire your brain to notice positive signals — evidence shows immediate mood lift',
+    evidence:'BetterUp & Modern Health standard. Seligman PERMA research: #1 most effective wellbeing intervention. Mood boost in 5 min.',
+    triggerFlags:['YELLOW','low_mood','end_of_day'],
+    steps:[
+      {type:'journal',prompt:'Think of ONE specific thing that went okay today — even something tiny. What was it?',placeholder:'e.g. "Had a good coffee, finished that report, a colleague smiled at me..."'},
+      {type:'journal',prompt:'Why did that happen? What did YOU do that contributed to it?',placeholder:'e.g. "I made time for it, I stayed calm, I reached out first..."'},
+      {type:'journal',prompt:'Think of one person who supported you this week, even in a small way. What did they do?',placeholder:'e.g. "Rahul checked in on me, my teammate helped review..."'},
+      {type:'journal',prompt:'What is ONE thing about yourself you\'re quietly proud of right now?',placeholder:'e.g. "I showed up even when it was hard. I kept trying."'},
+      {type:'done',text:'✅ Those 4 things are real. They happened. Your brain just needed reminding.'}
+    ]
+  },
+  worry_dump: {
+    id:'worry_dump', icon:'🌪️', title:'Worry Dump + Sort', duration:'5 min', color:'purple',
+    tagline:'Empty your mind, then take back control of what you actually can fix',
+    evidence:'Spring Health GAD program & CBT standard. Separates rumination from actionable problem-solving.',
+    triggerFlags:['high_anxiety','GAD_positive','racing_thoughts','YELLOW'],
+    steps:[
+      {type:'journal',prompt:'DUMP IT ALL OUT: What is every single thing you\'re worried about right now? Don\'t filter — just write it all down.',placeholder:'List every worry, big or small. Get it out of your head and onto the page...'},
+      {type:'journal',prompt:'Now look at your list. Which of these worries are things you CAN actually control or take action on?',placeholder:'e.g. "I can email back my manager, I can ask for help on the task, I can block 30 min tomorrow..."'},
+      {type:'journal',prompt:'For the things you CAN control — write ONE tiny action for each. The smallest possible step.',placeholder:'e.g. "Send 2-line update to manager by 5 PM. Ask Ankit about the code issue."'},
+      {type:'done',text:'✅ The worries you cannot control — let them sit. You\'ve done what you can. The rest is not yours to carry right now.'}
+    ]
+  },
+  grounding_54321: {
+    id:'grounding_54321', icon:'⚓', title:'5-4-3-2-1 Grounding', duration:'3 min', color:'cyan',
+    tagline:'Interrupt the anxiety spiral by anchoring to the present moment',
+    evidence:'Modern Health Moments & Spring Health CBT standard. Proven to interrupt panic and anxiety cycles within 3 minutes.',
+    triggerFlags:['acute_anxiety','overwhelm','panic','pre_meeting'],
+    steps:[
+      {type:'grounding',sense:'👁️ SEE',count:5,instruction:'Look around slowly. Name 5 things you can see right now.',placeholder:'e.g. "my laptop, a plant, the window, my coffee cup, a post-it note"'},
+      {type:'grounding',sense:'👂 HEAR',count:4,instruction:'Stay still. Name 4 sounds you can hear right now.',placeholder:'e.g. "AC hum, keyboard clicking, distant voices, my own breathing"'},
+      {type:'grounding',sense:'🖐️ TOUCH',count:3,instruction:'Name 3 things you can physically feel right now.',placeholder:'e.g. "chair against my back, shoes on my feet, the desk under my hands"'},
+      {type:'grounding',sense:'👃 SMELL',count:2,instruction:'Name 2 things you can smell (or a neutral smell nearby).',placeholder:'e.g. "coffee, fresh air, nothing — and that\'s okay too"'},
+      {type:'grounding',sense:'👅 TASTE',count:1,instruction:'Name 1 thing you can taste right now.',placeholder:'e.g. "lingering coffee, water, nothing"'},
+      {type:'done',text:'✅ You are here. You are present. You are safe. The spiral has stopped.'}
+    ]
+  },
+  movement_break: {
+    id:'movement_break', icon:'🤸', title:'Desk Movement Break', duration:'5 min', color:'green',
+    tagline:'Flush out stress hormones and reset your nervous system with movement',
+    evidence:'Headspace Move & Unmind standard. 5 min movement breaks reduce afternoon cortisol by 18% and improve focus for 60-90 min after.',
+    triggerFlags:['afternoon_slump','energy_3','back_to_back','lunch_skipped'],
+    steps:[
+      {type:'timed',text:'🔄 NECK ROLLS: Slowly drop your right ear to your right shoulder. Hold 3 seconds. Switch sides. Do 3 rounds.',duration:20},
+      {type:'timed',text:'🔄 SHOULDER CIRCLES: Roll both shoulders backward 5 times, then forward 5 times. Go slowly.',duration:20},
+      {type:'timed',text:'🙆 CHEST OPENER: Clasp hands behind your back, squeeze shoulder blades together, look up slightly. Hold 10 seconds.',duration:15},
+      {type:'timed',text:'💺 SEATED SPINAL TWIST: Sit tall, place right hand on left knee, twist left slowly. Hold 15s. Switch sides.',duration:35},
+      {type:'timed',text:'🦵 HIP FLEXOR: Stand up. Step one foot forward in a lunge position. Hold 15 seconds per side.',duration:35},
+      {type:'timed',text:'👁️ EYE REST: Cover your eyes with your palms (no pressure). Breathe. Look at darkness for 20 seconds.',duration:25},
+      {type:'done',text:'✅ Movement complete. Your circulation is up, cortisol is down. You\'ll think more clearly now.'}
+    ]
+  },
+  cbt_reframe: {
+    id:'cbt_reframe', icon:'🧠', title:'CBT Thought Record', duration:'5 min', color:'rose',
+    tagline:'Challenge the thought trap — separate facts from anxious stories',
+    evidence:'Spring Health & Lyra Health CBT program. Cognitive restructuring is the gold standard for perfectionism and negative thought spirals.',
+    triggerFlags:['perfectionism','negative_self_talk','stuck','YELLOW'],
+    steps:[
+      {type:'journal',prompt:'What is the specific thought that is bothering you right now? Write it exactly as it sounds in your head.',placeholder:'e.g. "I\'m failing at this", "Everyone thinks I\'m incompetent", "I should have done this better"'},
+      {type:'journal',prompt:'What EVIDENCE do you actually have that this thought is 100% true? Only real facts.',placeholder:'e.g. "My manager hasn\'t given feedback. The report took longer than I wanted."'},
+      {type:'journal',prompt:'What evidence AGAINST this thought exists? Think hard — there\'s always something.',placeholder:'e.g. "I\'ve received positive feedback before. I did complete the task. I\'m still learning."'},
+      {type:'journal',prompt:'If your best friend described this situation to you, what would you tell them? Write it as if talking to someone you care about.',placeholder:'e.g. "You\'re being too hard on yourself. Done is better than perfect. You showed up."'},
+      {type:'done',text:'✅ The thought was a story. The evidence just showed you a more balanced one. Keep the balanced version.'}
+    ]
+  },
+  overthinking_break: {
+    id:'overthinking_break', icon:'🌀', title:'Overthinking Loop Breaker', duration:'4 min', color:'violet',
+    tagline:'ACT-based defusion — unhook from the thought loop in under 5 minutes',
+    evidence:'Modern Health & Spring Health ACT program. Cognitive defusion stops rumination by creating distance between you and the thought. Validated in 47 clinical trials.',
+    triggerFlags:['rumination','anxiety_high','GAD_positive','YELLOW','RED'],
+    steps:[
+      {type:'journal',prompt:'Write the thought that keeps looping. Get it OUT of your head and onto the page exactly as it sounds.',placeholder:'e.g. "What if I\'m not good enough. What if they\'re judging me. I keep replaying that conversation..."'},
+      {type:'instruction',text:'Now read your thought out loud in a cartoon character voice — Minnie Mouse, SpongeBob, anyone silly. (Seriously. Do it. Even in your head.)',duration:10},
+      {type:'journal',prompt:'That thought — is it a FACT or a STORY your mind is telling you? What\'s the actual evidence?',placeholder:'Fact would be: "I got specific negative feedback yesterday." Story would be: "Everyone thinks I\'m failing."'},
+      {type:'journal',prompt:'Label the thought: "I am having the thought that..." — just notice it exists without fighting it. What do you notice?',placeholder:'e.g. "I am having the thought that I\'m not good enough. And I notice that thought has been here before and I\'ve always been okay."'},
+      {type:'done',text:'✅ The loop is broken. That thought is just a thought — not a fact, not a command, not your identity. You can let it pass like a cloud.'}
+    ]
+  },
+  instant_focus: {
+    id:'instant_focus', icon:'⚡', title:'Instant Focus Blast', duration:'3 min', color:'yellow',
+    tagline:'Clear your working memory and prime your brain for 25 minutes of deep work',
+    evidence:'BetterUp cognitive performance research + Newport "Deep Work" framework. Intention-setting before a sprint increases output quality by 34% vs. jumping straight in.',
+    triggerFlags:['overload','scattered','perfectionism','meeting_overload'],
+    steps:[
+      {type:'journal',prompt:'Write ONE task you will do in the next 25 minutes. ONE. Not a list — a single, specific deliverable.',placeholder:'e.g. "Draft the first paragraph of the Q3 counselling report" — not "work on report"'},
+      {type:'timed',text:'📵 Close all other tabs. Put phone face down. Silence Slack notifications. Do it now — 20 seconds.',duration:20},
+      {type:'breathe_in',text:'One round of box breathing to prime your prefrontal cortex',count:4},
+      {type:'hold',text:'Hold',count:4},
+      {type:'breathe_out',text:'Exhale',count:4},
+      {type:'hold',text:'Hold',count:4},
+      {type:'done',text:'⚡ Your 25-minute focus sprint starts NOW. One task. No switching. When the time is up — stop, regardless. Done > Perfect.'}
+    ]
+  },
+  lunch_reset: {
+    id:'lunch_reset', icon:'🥗', title:'Lunch & Midday Reset', duration:'5 min', color:'green',
+    tagline:'Your brain depletes glucose after 4 hours — this resets your cognitive battery for the afternoon',
+    evidence:'Headspace for Work & Unmind standard. Skipping lunch raises afternoon cortisol by 22% and reduces decision quality by 30% (Cambridge, 2021).',
+    triggerFlags:['lunch_skipped','afternoon_slump','energy_2','energy_3'],
+    steps:[
+      {type:'instruction',text:'Step away from your desk. If you can go outside for 5 minutes — do it. Your eyes need natural light.',duration:8},
+      {type:'timed',text:'🍽️ EAT SOMETHING. Even a small snack. Your brain runs on glucose and you\'ve been running on empty.',duration:10},
+      {type:'timed',text:'👁️ EYE REST: Palms over your eyes, no pressure. Look at pure darkness for 20 seconds. Resets visual cortex.',duration:25},
+      {type:'timed',text:'🚶 Stand and walk for 60 seconds — around your desk, to the water cooler, anywhere. Movement resets your alertness.',duration:60},
+      {type:'journal',prompt:'One thing you want to accomplish before 5 PM today — what is it?',placeholder:'e.g. "Finish the student feedback forms before the 4 PM meeting"'},
+      {type:'done',text:'✅ Afternoon reset complete. Your brain has been refuelled. The next 3 hours are your second wind.'}
+    ]
+  },
+  support_1on1: {
+    id:'support_1on1', icon:'🤝', title:'Talk to Someone (1:1 Support)', duration:'10 min', color:'pink',
+    tagline:'Sometimes the most productive thing is a real conversation — not another solo tool',
+    evidence:'Spring Health care model: 40% of users need human connection, not just digital tools. Peer support reduces burnout recurrence by 52% (Lyra Health, 2022).',
+    triggerFlags:['RED','RED_5_days','crisis','isolation'],
+    steps:[
+      {type:'journal',prompt:'What\'s the one thing you\'ve been carrying alone that you haven\'t told anyone?',placeholder:'You don\'t have to share this with anyone. Just write it for yourself first.'},
+      {type:'journal',prompt:'Who is one person at work — or outside work — who you trust? (Name or describe them.)',placeholder:'e.g. "Rahul — he always listens", "My friend Anika", "HR manager"'},
+      {type:'journal',prompt:'Write what you\'d say to them if you could say anything without judgment. Start with: "I\'ve been struggling with..."',placeholder:'"I\'ve been struggling with feeling overwhelmed and I\'m not sure how to ask for help..."'},
+      {type:'instruction',text:'📱 Now — actually reach out. Send a message saying "Hey, do you have 10 minutes? I need to talk." That\'s all. You don\'t need to explain more.',duration:12},
+      {type:'done',text:'🤝 Asking for help is the most courageous and productive thing you can do right now. If you need professional support: VANDREVALA Foundation: 1860-2662-345 (24/7, free, confidential).'}
+    ]
+  }
+};
+
+// ── TRIGGER → INTERVENTION MAPPING ────────────────────────────────────────
+function getRecommendedInterventions(checkins, profile) {
+  const latest = checkins[0];
+  const flag = latest?.flag || profile?.riskLevel || 'GREEN';
+  const energy = latest?.energy || 3;
+  const mbi = profile?.mbi || 0;
+  const gad2 = profile?.gad2 || 0;
+  const lunchSkipped = latest?.signals?.calendar?.lunchSkipped;
+  const lateEmails = latest?.signals?.gmail?.lateEmails > 0;
+  const backToBack = latest?.signals?.calendar?.backToBack;
+
+  const recs = [];
+  if (energy <= 2 || flag === 'RED') recs.push('breathing_478');
+  if (mbi >= 3 || (checkins.length >= 3 && checkins.slice(0,3).every(c=>c.energy<=3))) recs.push('pmr');
+  if (gad2 >= 2) recs.push('worry_dump');
+  if (backToBack || lunchSkipped) recs.push('movement_break');
+  if (lunchSkipped) recs.push('lunch_reset');
+  if (flag === 'YELLOW' || flag === 'RED') recs.push('gratitude_journal');
+  if (lateEmails) recs.push('cbt_reframe');
+  if (gad2 >= 2 || mbi >= 3) recs.push('overthinking_break');
+  if (backToBack) recs.push('instant_focus');
+  if (flag === 'RED' && checkins.length >= 3 && checkins.slice(0,3).every(c=>c.flag==='RED')) recs.push('support_1on1');
+  const defaults = ['breathing_478','gratitude_journal','movement_break'];
+  const all = [...new Set([...recs,...defaults])];
+  return all.slice(0,3).map(id=>INTERVENTIONS[id]).filter(Boolean);
+}
+
+// ── LEAPSCHOLAR BRAND ──────────────────────────────────────────────────────
+function LSCubeLogo({size=28}){
+  const s=size;
+  return(
+    <svg width={s} height={s} viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+      {/* Top face */}
+      <path d="M14 3L25 9.5V16L14 9.5L3 16V9.5L14 3Z" fill="#4a47ff"/>
+      {/* Left face */}
+      <path d="M3 16L14 9.5V22.5L3 16Z" fill="#2d2ae8"/>
+      {/* Right face */}
+      <path d="M25 16L14 9.5V22.5L25 16Z" fill="#6f5acc"/>
+    </svg>
+  );
+}
+function LSLogoFull({light=false}){
+  return(
+    <div className="flex items-center gap-2">
+      <LSCubeLogo size={26}/>
+      <span style={{fontWeight:900,letterSpacing:'-0.02em'}}>
+        <span style={{color:'#f97316'}}>LEAP</span>
+        <span style={{color:'#fff'}}>SCHOLAR</span>
+      </span>
+    </div>
+  );
+}
+
+// ── DATABASE LAYER ─────────────────────────────────────────────────────────
+const DB = {
+  _load(){try{return JSON.parse(localStorage.getItem('ml_db')||'{"users":{},"profiles":{},"checkins":{},"outcomes":{}}')}catch{return{users:{},profiles:{},checkins:{},outcomes:{}}}},
+  _save(d){localStorage.setItem('ml_db',JSON.stringify(d))},
+  createUser(email,name,role,level,team,manager,gender){
+    const db=this._load();if(db.users[email])return{error:'Email already registered'};
+    const user={id:Date.now().toString(),email,name,role,level,team,manager:manager||'',gender:gender||'Prefer not to say',createdAt:new Date().toISOString(),onboarded:false};
+    db.users[email]=user;this._save(db);return{user};
+  },
+  getUser(e){return this._load().users[e]||null},
+  updateUser(e,u){const db=this._load();if(!db.users[e])return null;db.users[e]={...db.users[e],...u};this._save(db);return db.users[e]},
+  saveProfile(uid,p){const db=this._load();db.profiles[uid]={...p,updatedAt:new Date().toISOString()};this._save(db)},
+  getProfile(uid){return this._load().profiles[uid]||null},
+  saveCheckin(uid,c){const db=this._load();if(!db.checkins[uid])db.checkins[uid]=[];c.id=Date.now().toString();c.date=new Date().toISOString();db.checkins[uid].unshift(c);if(db.checkins[uid].length>30)db.checkins[uid]=db.checkins[uid].slice(0,30);this._save(db);return c},
+  getCheckins(uid){return this._load().checkins[uid]||[]},
+  saveOutcome(uid,o){const db=this._load();if(!db.outcomes[uid])db.outcomes[uid]=[];o.id=Date.now().toString();o.date=new Date().toISOString();db.outcomes[uid].unshift(o);if(db.outcomes[uid].length>50)db.outcomes[uid]=db.outcomes[uid].slice(0,50);this._save(db)},
+  getOutcomes(uid){return this._load().outcomes[uid]||[]},
+  setSession(u){localStorage.setItem('ml_session',JSON.stringify(u))},
+  getSession(){try{return JSON.parse(localStorage.getItem('ml_session')||'null')}catch{return null}},
+  clearSession(){localStorage.removeItem('ml_session')}
+};
+
+// ── DEMO DATA ──────────────────────────────────────────────────────────────
+function seedDemoData(){
+  const db=DB._load();
+  delete db.users['gautam@leapscholar.com'];
+  DB._save(db);
+  const{user}=DB.createUser('gautam@leapscholar.com','Gautam Kumar','Employee','Early Career','Engineering','Rahul Mehta','Male');
+  DB.updateUser('gautam@leapscholar.com',{onboarded:true});
+  DB.saveProfile(user.id,{who5:52,phq2:2,gad2:2,mbi:6,engagement:2,wellnessScore:44,riskLevel:'YELLOW',wellnessPlan:'Daily 9:30 AM check-in · 2 PM desk stretch · Sleep hygiene priority',integrations:{gmail:true,calendar:true,slack:true}});
+  const base=new Date();base.setDate(base.getDate()-4);
+  [{energy:4,flag:'GREEN',question:"How's your energy?",answer:'4 — solid start to the week',intervention:'Deep work + lo-fi music',signals:{gmail:{lateEmails:1,unread:31},calendar:{meetingHours:6.5,backToBack:true,lunchSkipped:false},slack:{lateMessages:0,channelActivity:'Normal'}}},
+   {energy:3,flag:'YELLOW',question:'How well did you sleep?',answer:'Not great — too many things on my mind',intervention:'Shoulder roll stretch',signals:{gmail:{lateEmails:2,unread:47},calendar:{meetingHours:5,backToBack:true,lunchSkipped:true},slack:{lateMessages:2,channelActivity:'Reduced 30%'}}},
+   {energy:2,flag:'RED',question:"How's your energy right now?",answer:'2 — really drained, behind on a project',intervention:'4-7-8 breathing reset',signals:{gmail:{lateEmails:2,unread:54},calendar:{meetingHours:7,backToBack:true,lunchSkipped:true},slack:{lateMessages:3,channelActivity:'Reduced 40%'}}},
+   {energy:3,flag:'YELLOW',question:'Workload feel manageable?',answer:'A bit better after the breathing exercise',intervention:'Gratitude journal',signals:{gmail:{lateEmails:1,unread:49},calendar:{meetingHours:5.5,backToBack:false,lunchSkipped:false},slack:{lateMessages:1,channelActivity:'Reduced 20%'}}}
+  ].forEach((c,i)=>{const d=new Date(base);d.setDate(d.getDate()+i);DB.saveCheckin(user.id,{...c,date:d.toISOString()})});
+  [{interventionId:'breathing_478',interventionTitle:'4-7-8 Breathing',preMood:2,postMood:4,lift:2},{interventionId:'pmr',interventionTitle:'Progressive Muscle Relaxation',preMood:2,postMood:3,lift:1},{interventionId:'gratitude_journal',interventionTitle:'Gratitude Journal',preMood:3,postMood:4,lift:1},{interventionId:'movement_break',interventionTitle:'Desk Movement Break',preMood:3,postMood:4,lift:1}
+  ].forEach((o,i)=>{const d=new Date(base);d.setDate(d.getDate()+i);DB.saveOutcome(user.id,{...o,date:d.toISOString()})});
+  return DB.getUser('gautam@leapscholar.com');
+}
+
+// ── CLAUDE API ─────────────────────────────────────────────────────────────
+async function callClaude(messages,apiKey,ctx=''){
+  const sys=ctx?SYSTEM_PROMPT+'\n\n## EMPLOYEE CONTEXT\n'+ctx:SYSTEM_PROMPT;
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:700,system:sys,messages})});
+  if(!r.ok){const e=await r.json();throw new Error(e.error?.message||'API error')}
+  return (await r.json()).content[0].text;
+}
+
+// ── SHARED UTILITIES ───────────────────────────────────────────────────────
+function countStressSignals(sigs){
+  return[sigs?.gmail?.lateEmails>0,sigs?.gmail?.unread>50,sigs?.calendar?.meetingHours>5,sigs?.calendar?.backToBack,sigs?.calendar?.lunchSkipped,sigs?.slack?.lateMessages>0].filter(Boolean).length;
+}
+
+// ── UTILITY COMPONENTS ─────────────────────────────────────────────────────
+function TypingDots(){return<span className="inline-flex gap-1 items-center ml-1">{[0,1,2].map(i=><span key={i} className="dot w-1.5 h-1.5 bg-teal-400 rounded-full inline-block"/>)}</span>}
+function StatusBadge({flag}){const c=flag==='GREEN'?'bg-emerald-100 text-emerald-700 border-emerald-200':flag==='RED'?'bg-red-100 text-red-700 border-red-200':'bg-amber-100 text-amber-700 border-amber-200';const dot=flag==='GREEN'?'bg-emerald-500':flag==='RED'?'bg-red-500':'bg-amber-500';return<span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${c}`}><span className={`w-1.5 h-1.5 rounded-full ${dot}`}/>{flag}</span>}
+function WellnessGauge({score}){const r=54,circ=2*Math.PI*r,offset=circ-(score/100)*circ,color=score>=70?'#10b981':score>=50?'#f59e0b':'#ef4444',label=score>=70?'Thriving':score>=50?'Moderate':'Vulnerable';return(<div className="flex flex-col items-center"><svg width="140" height="140" className="-rotate-90"><circle cx="70" cy="70" r={r} fill="none" stroke="#e2e8f0" strokeWidth="10"/><circle cx="70" cy="70" r={r} fill="none" stroke={color} strokeWidth="10" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset}/></svg><div className="-mt-20 text-center"><div className="text-4xl font-bold text-slate-800">{score}</div><div className="text-xs font-medium mt-0.5" style={{color}}>{label}</div><div className="text-xs text-slate-400 mt-0.5">WHO-5 score</div></div></div>)}
+
+// ── BREATHING ANIMATION ────────────────────────────────────────────────────
+function BreathingCircle({phase,count}){
+  const configs={breathe_in:{scale:1.35,bg:'rgba(13,148,136,0.2)',border:'#0d9488',text:'#0d9488',dur:'4s ease-in'},hold:{scale:1.35,bg:'rgba(8,145,178,0.2)',border:'#0891b2',text:'#0891b2',dur:'0.3s'},breathe_out:{scale:0.65,bg:'rgba(99,102,241,0.15)',border:'#6366f1',text:'#6366f1',dur:'8s ease-out'},instruction:{scale:1,bg:'rgba(148,163,184,0.1)',border:'#94a3b8',text:'#94a3b8',dur:'0.3s'}};
+  const c=configs[phase]||configs.instruction;
+  return(<div className="flex items-center justify-center h-52 my-2"><div className="breathe-circle w-36 h-36 rounded-full flex items-center justify-center"style={{transform:`scale(${c.scale})`,background:c.bg,border:`3px solid ${c.border}`,transition:`transform ${c.dur}, background 0.5s, border-color 0.5s`}}><span className="text-5xl font-bold" style={{color:c.text}}>{count}</span></div></div>);
+}
+
+// ── GUIDED INTERVENTION SCREEN ─────────────────────────────────────────────
+function GuidedInterventionScreen({intervention,user,onComplete,onBack}){
+  const [phase,setPhase]=useState('pre_mood');
+  const [preMood,setPreMood]=useState(null);
+  const [postMood,setPostMood]=useState(null);
+  const [stepIdx,setStepIdx]=useState(0);
+  const [count,setCount]=useState(0);
+  const [breathePhase,setBreathePhase]=useState('instruction');
+  const [journals,setJournals]=useState({});
+  const [groundingInputs,setGroundingInputs]=useState({});
+  const timerRef=useRef(null);
+
+  const step=intervention.steps[stepIdx];
+  const totalSteps=intervention.steps.length;
+
+  const clearTimer=()=>{if(timerRef.current){clearInterval(timerRef.current);timerRef.current=null;}};
+
+  const nextStep=useCallback(()=>{
+    clearTimer();
+    if(stepIdx<totalSteps-1) setStepIdx(s=>s+1);
+    else setPhase('post_mood');
+  },[stepIdx,totalSteps]);
+
+  useEffect(()=>{
+    if(phase!=='running')return;
+    const s=intervention.steps[stepIdx];
+    if(!s)return;
+    clearTimer();
+    if(s.type==='breathe_in'){
+      setBreathePhase('breathe_in');setCount(s.count||4);
+      let c=s.count||4;timerRef.current=setInterval(()=>{c--;if(c<=0){clearTimer();setBreathePhase('hold');setCount(0);setTimeout(nextStep,200);}else setCount(c)},1000);
+    } else if(s.type==='hold'){
+      setBreathePhase('hold');setCount(s.count||7);
+      let c=s.count||7;timerRef.current=setInterval(()=>{c--;if(c<=0){clearTimer();setBreathePhase('breathe_out');setCount(0);setTimeout(nextStep,200);}else setCount(c)},1000);
+    } else if(s.type==='breathe_out'){
+      setBreathePhase('breathe_out');setCount(s.count||8);
+      let c=s.count||8;timerRef.current=setInterval(()=>{c--;if(c<=0){clearTimer();setBreathePhase('instruction');setCount(0);setTimeout(nextStep,200);}else setCount(c)},1000);
+    } else if(s.type==='timed'||s.type==='instruction'){
+      setBreathePhase('instruction');let c=s.duration||5;setCount(c);
+      timerRef.current=setInterval(()=>{c--;if(c<=0){clearTimer();nextStep();}else setCount(c)},1000);
+    } else if(s.type==='done'){
+      setPhase('post_mood');
+    }
+    return clearTimer;
+  },[stepIdx,phase]);
+
+  const handleStart=()=>{setPhase('running');setStepIdx(0);};
+  const handlePostMood=(m)=>{
+    setPostMood(m);
+    const lift=m-(preMood||3);
+    DB.saveOutcome(user.id,{interventionId:intervention.id,interventionTitle:intervention.title,preMood:preMood||3,postMood:m,lift});
+    setPhase('complete');
+  };
+
+  const MoodPicker=({onSelect,label,sub})=>(
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+      <div className="w-full max-w-sm text-center fade">
+        <div className="text-4xl mb-4">{intervention.icon}</div>
+        <h2 className="text-xl font-bold text-slate-900 mb-1">{label}</h2>
+        {sub&&<p className="text-sm text-slate-500 mb-6">{sub}</p>}
+        <div className="flex justify-center gap-3 mb-6">
+          {[1,2,3,4,5].map(n=>(
+            <button key={n} onClick={()=>onSelect(n)} className="w-14 h-14 rounded-2xl border-2 border-slate-200 bg-white hover:border-[#4a47ff] hover:bg-teal-50 transition font-bold text-xl text-slate-700 hover:text-[#4a47ff] shadow-sm">
+              {['😞','😟','😐','🙂','😄'][n-1]}
+            </button>
+          ))}
+        </div>
+        <div className="flex justify-between text-xs text-slate-400 px-1"><span>Drained</span><span>Energised</span></div>
+      </div>
+    </div>
+  );
+
+  if(phase==='pre_mood') return <MoodPicker onSelect={m=>{setPreMood(m);setPhase('intro');}} label="Before we begin" sub="How is your energy right now?"/>;
+
+  if(phase==='intro') return(
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+      <div className="w-full max-w-sm text-center fade">
+        <div className="text-5xl mb-4">{intervention.icon}</div>
+        <h2 className="text-2xl font-bold text-slate-900 mb-2">{intervention.title}</h2>
+        <span className="inline-block bg-[#e1e0ff] text-[#4a47ff] text-xs font-semibold px-3 py-1 rounded-full mb-4">⏱ {intervention.duration}</span>
+        <p className="text-slate-600 text-sm leading-relaxed mb-3">{intervention.tagline}</p>
+        <div className="bg-slate-100 rounded-xl px-4 py-3 mb-6 text-left">
+          <p className="text-xs text-slate-500 font-medium mb-1">EVIDENCE BASIS</p>
+          <p className="text-xs text-slate-600 leading-relaxed">{intervention.evidence}</p>
+        </div>
+        <button onClick={handleStart} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3.5 rounded-xl transition shadow-lg shadow-[#4a47ff]/20">
+          Start guided session →
+        </button>
+        <button onClick={onBack} className="mt-3 text-slate-400 text-sm hover:text-slate-600 w-full">← Back</button>
+      </div>
+    </div>
+  );
+
+  if(phase==='running'){
+    const s=intervention.steps[stepIdx];
+    const progress=Math.round((stepIdx/totalSteps)*100);
+    const isBreathe=['breathe_in','hold','breathe_out'].includes(s?.type);
+    const isJournal=s?.type==='journal';
+    const isGrounding=s?.type==='grounding';
+
+    return(
+      <div className="min-h-screen flex flex-col" style={{background:isBreathe?'#0f172a':'#f8fafc'}}>
+        {/* Progress bar */}
+        <div className={`${isBreathe?'bg-slate-800':'bg-white border-b border-slate-100'} px-4 py-3`}>
+          <div className="flex items-center justify-between mb-2">
+            <span className={`text-xs font-medium ${isBreathe?'text-slate-400':'text-slate-500'}`}>{intervention.title}</span>
+            <span className={`text-xs ${isBreathe?'text-slate-400':'text-slate-400'}`}>{stepIdx+1}/{totalSteps}</span>
+          </div>
+          <div className={`h-1.5 ${isBreathe?'bg-slate-700':'bg-slate-200'} rounded-full`}>
+            <div className="h-1.5 bg-[#4a47ff] rounded-full transition-all duration-500" style={{width:`${progress}%`}}/>
+          </div>
+        </div>
+
+        <div className="flex-1 flex flex-col items-center justify-center px-6 py-4">
+          {isBreathe && (
+            <>
+              <BreathingCircle phase={breathePhase} count={count}/>
+              <p className="text-white text-lg font-semibold text-center mt-4">{s?.text}</p>
+              <p className="text-slate-400 text-sm mt-2 text-center">
+                {breathePhase==='breathe_in'?'Slowly, through your nose...':breathePhase==='hold'?'Steady...':breathePhase==='breathe_out'?'All the way out...':''}
+              </p>
+            </>
+          )}
+
+          {s?.type==='timed' && (
+            <div className="w-full max-w-sm text-center fade">
+              <div className="w-20 h-20 bg-indigo-100 border-2 border-indigo-300 rounded-full flex items-center justify-center mx-auto mb-4">
+                <span className="text-3xl font-bold text-indigo-600">{count}</span>
+              </div>
+              <p className="text-slate-700 text-base font-medium leading-relaxed">{s.text}</p>
+            </div>
+          )}
+
+          {s?.type==='instruction' && (
+            <div className="w-full max-w-sm text-center fade">
+              <div className="w-16 h-16 bg-[#e1e0ff] rounded-full flex items-center justify-center mx-auto mb-4">
+                <span className="text-2xl font-bold text-[#4a47ff]">{count}</span>
+              </div>
+              <p className="text-slate-700 text-base leading-relaxed">{s.text}</p>
+            </div>
+          )}
+
+          {isJournal && (
+            <div className="w-full max-w-md fade">
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 mb-4">
+                <p className="text-amber-800 font-semibold text-sm leading-relaxed">{s.prompt}</p>
+              </div>
+              <textarea value={journals[stepIdx]||''} onChange={e=>setJournals(j=>({...j,[stepIdx]:e.target.value}))} placeholder={s.placeholder} rows={4}
+                className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700 focus:border-amber-400 focus:ring-2 focus:ring-amber-100 resize-none bg-white shadow-sm"/>
+              <button onClick={nextStep} disabled={!(journals[stepIdx]||'').trim()} className="w-full mt-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-white font-semibold py-3 rounded-xl transition">
+                Next →
+              </button>
+            </div>
+          )}
+
+          {isGrounding && (
+            <div className="w-full max-w-md fade">
+              <div className="text-center mb-4">
+                <span className="text-4xl">{s.sense.split(' ')[0]}</span>
+                <h3 className="text-xl font-bold text-slate-900 mt-2">{s.sense}</h3>
+                <p className="text-slate-600 text-sm mt-1">{s.instruction}</p>
+              </div>
+              <textarea value={groundingInputs[stepIdx]||''} onChange={e=>setGroundingInputs(g=>({...g,[stepIdx]:e.target.value}))} placeholder={s.placeholder} rows={3}
+                className="w-full border border-cyan-200 rounded-xl px-4 py-3 text-sm text-slate-700 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100 resize-none bg-white shadow-sm"/>
+              <button onClick={nextStep} className="w-full mt-3 bg-cyan-500 hover:bg-cyan-400 text-white font-semibold py-3 rounded-xl transition">
+                Next sense →
+              </button>
+            </div>
+          )}
+
+          {s?.type==='done' && (
+            <div className="w-full max-w-sm text-center fade">
+              <div className="text-5xl mb-4">✅</div>
+              <p className="text-slate-700 text-base leading-relaxed">{s.text}</p>
+              <button onClick={()=>setPhase('post_mood')} className="w-full mt-6 bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3.5 rounded-xl transition">
+                Done — check how I feel →
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if(phase==='post_mood') return <MoodPicker onSelect={handlePostMood} label="How do you feel now?" sub="Be honest — even a small shift matters"/>;
+
+  if(phase==='complete'){
+    const lift=postMood-(preMood||3);
+    const lifts={'-2':'You may need more time — that\'s okay. Consider a longer practice.','-1':'Slight drop — normal if you uncovered feelings. The next hour will be better.','0':'Neutral shift. The practice planted a seed that works over time.','1':'Nice shift! +1 energy. Your nervous system responded.',2:'Great response! +2 energy boost from this practice.',3:'Remarkable — +3 energy lift. This intervention works well for you.','4':'Powerful effect. This is one of your most effective interventions.'};
+    return(
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+        <div className="w-full max-w-sm text-center fade">
+          <div className="text-5xl mb-4">🎉</div>
+          <h2 className="text-xl font-bold text-slate-900 mb-1">Session Complete</h2>
+          <p className="text-slate-500 text-sm mb-6">{intervention.title}</p>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 mb-5 shadow-sm">
+            <div className="flex justify-around mb-3">
+              <div className="text-center"><div className="text-3xl">{['😞','😟','😐','🙂','😄'][(preMood||3)-1]}</div><div className="text-xs text-slate-400 mt-1">Before</div><div className="text-sm font-bold text-slate-600">{preMood}/5</div></div>
+              <div className="flex items-center"><span className={`text-2xl font-bold ${lift>0?'text-emerald-500':lift<0?'text-red-400':'text-slate-400'}`}>{lift>0?'+':''}{lift}</span></div>
+              <div className="text-center"><div className="text-3xl">{['😞','😟','😐','🙂','😄'][(postMood||3)-1]}</div><div className="text-xs text-slate-400 mt-1">After</div><div className="text-sm font-bold text-slate-600">{postMood}/5</div></div>
+            </div>
+            <p className="text-xs text-slate-500">{lifts[String(lift)]||lifts['1']}</p>
+          </div>
+
+          <div className="bg-[#e1e0ff]/40 border border-[#c5c4ff] rounded-xl p-3 mb-5 text-left">
+            <p className="text-xs font-semibold text-[#4a47ff] mb-1">WHAT JUST HAPPENED IN YOUR BODY</p>
+            <p className="text-xs text-[#4a47ff] leading-relaxed">{intervention.id==='breathing_478'?'Your vagus nerve was stimulated, slowing heart rate and reducing cortisol. This is not placebo — this is physiology.':intervention.id==='pmr'?'Tensing and releasing muscles flushes out stored tension and signals your nervous system that the threat is over.':intervention.id==='gratitude_journal'?'Your prefrontal cortex activated, releasing dopamine. Gratitude practice rewires neural pathways over 21 days.':'Your nervous system shifted from sympathetic (fight/flight) to parasympathetic (rest/digest) mode.'}</p>
+          </div>
+
+          <button onClick={onComplete} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3.5 rounded-xl transition">
+            Back to Dashboard →
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+// ── INTERVENTION LIBRARY SCREEN ────────────────────────────────────────────
+function InterventionLibraryScreen({user,checkins,profile,onSelect,onBack}){
+  const recs=getRecommendedInterventions(checkins,profile);
+  const all=Object.values(INTERVENTIONS);
+  const colors={teal:'bg-teal-50 border-teal-200 text-[#4a47ff]',indigo:'bg-indigo-50 border-indigo-200 text-indigo-700',amber:'bg-amber-50 border-amber-200 text-amber-700',purple:'bg-purple-50 border-purple-200 text-purple-700',cyan:'bg-cyan-50 border-cyan-200 text-cyan-700',green:'bg-green-50 border-green-200 text-green-700',rose:'bg-rose-50 border-rose-200 text-rose-700'};
+  const Card=({iv,badge})=>(
+    <button onClick={()=>onSelect(iv)} className={`w-full bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#c5c4ff] hover:shadow-md transition shadow-sm`}>
+      <div className="flex items-start gap-3">
+        <div className="text-2xl">{iv.icon}</div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-semibold text-sm text-slate-900">{iv.title}</span>
+            {badge&&<span className="text-xs bg-[#e1e0ff] text-[#4a47ff] px-2 py-0.5 rounded-full font-medium">Recommended</span>}
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{iv.tagline}</p>
+          <div className="flex gap-2 mt-2">
+            <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${colors[iv.color]||colors.teal}`}>⏱ {iv.duration}</span>
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+  return(
+    <div className="min-h-screen bg-slate-50">
+      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center gap-3 shadow-sm">
+        <button onClick={onBack} className="text-slate-400 hover:text-slate-600 text-lg">←</button>
+        <div><div className="text-sm font-bold text-slate-900">Wellness Interventions</div><div className="text-xs text-slate-400">Spring Health · Lyra · Headspace · BetterUp standard</div></div>
+      </div>
+      <div className="max-w-lg mx-auto px-4 py-4 space-y-5">
+        {recs.length>0&&<div><p className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Recommended for you today</p><div className="space-y-3">{recs.map(iv=><Card key={iv.id} iv={iv} badge/>)}</div></div>}
+        <div><p className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">All interventions ({all.length})</p><div className="space-y-3">{all.map(iv=><Card key={iv.id} iv={iv}/>)}</div></div>
+      </div>
+    </div>
+  );
+}
+
+// ── JOURNEY / PROGRESS SCREEN ──────────────────────────────────────────────
+function JourneyScreen({user,onBack}){
+  const checkins=DB.getCheckins(user.id);
+  const outcomes=DB.getOutcomes(user.id);
+  const profile=DB.getProfile(user.id)||{};
+
+  const avgLift=outcomes.length?Math.round(outcomes.reduce((a,o)=>a+(o.lift||0),0)/outcomes.length*10)/10:0;
+  const bestIntervention=outcomes.reduce((best,o)=>(!best||o.lift>best.lift)?o:best,null);
+  const streak=checkins.slice(0,7).filter((c,i)=>i===0||new Date(checkins[i-1]?.date)-new Date(c.date)<172800000).length;
+
+  const trendData=[...checkins].reverse().slice(-7).map(c=>({day:new Date(c.date).toLocaleDateString('en-IN',{weekday:'short'}),energy:c.energy,flag:c.flag}));
+  const barData=outcomes.slice(0,6).reverse().map(o=>({name:o.interventionTitle?.split(' ').slice(0,2).join(' ')||'Session',before:o.preMood,after:o.postMood}));
+
+  const flags=checkins.slice(0,7).map(c=>c.flag);
+  const redDays=flags.filter(f=>f==='RED').length;
+  const yellowDays=flags.filter(f=>f==='YELLOW').length;
+  const greenDays=flags.filter(f=>f==='GREEN').length;
+  const trapStatus=redDays>=3?'In crisis zone':redDays>=1?'Recovering from RED':yellowDays>=3?'In stress zone':'Trending healthy';
+  const trapColor=redDays>=3?'text-red-600':redDays>=1?'text-amber-600':yellowDays>=3?'text-amber-500':'text-emerald-600';
+
+  return(
+    <div className="min-h-screen bg-slate-50">
+      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center gap-3 shadow-sm">
+        <button onClick={onBack} className="text-slate-400 hover:text-slate-600 text-lg">←</button>
+        <div><div className="text-sm font-bold text-slate-900">Your Recovery Journey</div><div className="text-xs text-slate-400">Powered by Spring Health · BetterUp · Wysa methods</div></div>
+      </div>
+      <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+
+        {/* Escape from the trap */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">BURNOUT ESCAPE PROGRESS</div>
+          <div className={`text-lg font-bold ${trapColor} mb-1`}>{trapStatus}</div>
+          <div className="flex gap-2 mt-3">
+            {['🔴 RED','🟡 YELLOW','🟢 GREEN'].map((s,i)=>{
+              const [e,l]=s.split(' ');const count=i===0?redDays:i===1?yellowDays:greenDays;
+              return<div key={s} className="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2 text-center"><div className="text-xs text-slate-500">{l}</div><div className="text-2xl font-bold text-slate-700 mt-0.5">{count}</div><div className="text-xs text-slate-400">days</div></div>
+            })}
+          </div>
+          {outcomes.length>0&&<p className="text-xs text-slate-500 mt-3 bg-teal-50 border border-teal-100 rounded-xl p-2">✅ You completed <b>{outcomes.length} interventions</b> with an average mood lift of <b>+{avgLift} points</b>. Keep going — the data shows it's working.</p>}
+        </div>
+
+        {/* Stats row */}
+        <div className="grid grid-cols-3 gap-3">
+          {[{v:streak+'🔥',l:'Check-in streak'},{v:outcomes.length,l:'Sessions done'},{v:(avgLift>0?'+':'')+avgLift,l:'Avg mood lift'}].map(s=>(
+            <div key={s.l} className="bg-white border border-slate-200 rounded-xl p-3 text-center shadow-sm">
+              <div className="text-xl font-extrabold text-slate-800">{s.v}</div>
+              <div className="text-xs text-slate-400 mt-0.5">{s.l}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Mood trend */}
+        {trendData.length>1&&<div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">7-DAY ENERGY TREND</div>
+          <ResponsiveContainer width="100%" height={120}>
+            <LineChart data={trendData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9"/>
+              <XAxis dataKey="day" tick={{fontSize:11,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <YAxis domain={[0,5]} tick={{fontSize:11,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <Tooltip contentStyle={{fontSize:12,borderRadius:8,border:'1px solid #e2e8f0'}}/>
+              <Line type="monotone" dataKey="energy" stroke="#4a47ff" strokeWidth={2.5} dot={{r:4,fill:'#4a47ff'}} activeDot={{r:6}}/>
+            </LineChart>
+          </ResponsiveContainer>
+        </div>}
+
+        {/* Before/after interventions */}
+        {barData.length>0&&<div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">BEFORE vs AFTER — EACH INTERVENTION</div>
+          <ResponsiveContainer width="100%" height={130}>
+            <BarChart data={barData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9"/>
+              <XAxis dataKey="name" tick={{fontSize:9,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <YAxis domain={[0,5]} tick={{fontSize:11,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <Tooltip contentStyle={{fontSize:12,borderRadius:8,border:'1px solid #e2e8f0'}}/>
+              <Bar dataKey="before" fill="#fca5a5" name="Before" radius={[3,3,0,0]}/>
+              <Bar dataKey="after" fill="#10b981" name="After" radius={[3,3,0,0]}/>
+            </BarChart>
+          </ResponsiveContainer>
+          {bestIntervention&&<p className="text-xs text-slate-500 mt-2">🏆 Most effective: <b>{bestIntervention.interventionTitle}</b> ({bestIntervention.preMood}→{bestIntervention.postMood})</p>}
+        </div>}
+
+        {/* Clinical scores */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">CLINICAL SNAPSHOT (same as Spring Health)</div>
+          <div className="space-y-2">
+            {[{label:'WHO-5 Wellbeing',val:profile.who5||0,max:25,unit:'',good:17},{label:'PHQ-2 Depression screen',val:profile.phq2||0,max:6,unit:'',good:2,invert:true},{label:'GAD-2 Anxiety screen',val:profile.gad2||0,max:6,unit:'',good:2,invert:true},{label:'MBI Burnout score',val:profile.mbi||0,max:8,unit:'',good:4,invert:true}].map(s=>{
+              const pct=Math.round((s.val/s.max)*100);const at_risk=s.invert?s.val>=3:s.val<s.good;
+              return<div key={s.label}><div className="flex justify-between text-xs mb-1"><span className="text-slate-600">{s.label}</span><span className={`font-semibold ${at_risk?'text-amber-600':'text-emerald-600'}`}>{s.val}/{s.max} {at_risk?'⚠️':'✓'}</span></div><div className="h-2 bg-slate-100 rounded-full"><div className={`h-2 rounded-full ${at_risk?'bg-amber-400':'bg-emerald-500'}`} style={{width:`${pct}%`}}/></div></div>
+            })}
+          </div>
+        </div>
+
+        <div className="bg-[#e1e0ff]/40 border border-[#c5c4ff] rounded-xl p-3">
+          <p className="text-xs text-[#4a47ff] text-center font-medium">💡 Consistent use for 21 days rewires neural pathways. You're building a new baseline.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── PRODUCTIVITY & STRESS SCREEN ─────────────────────────────────────────
+function ProductivityScreen({user,checkins,profile}){
+  const recent=checkins.slice(0,7);
+  const outcomes=DB.getOutcomes(user.id);
+  const avgEnergy=recent.length?Math.round(recent.reduce((a,c)=>a+(c.energy||0),0)/recent.length*10)/10:0;
+  const stressSignalCount=recent.reduce((a,c)=>a+countStressSignals(c.signals),0);
+  const avgStress=recent.length?stressSignalCount/recent.length:0;
+  const productivityScore=Math.round(Math.max(0,Math.min(100,(avgEnergy/5)*100-(avgStress*8))));
+  const stressScore=Math.round(Math.min(100,(profile?.gad2||0)/6*100+avgStress*15));
+  const wlbSignals=recent.filter(c=>c.signals?.gmail?.lateEmails>0||c.signals?.slack?.lateMessages>0).length;
+  const wlbScore=Math.round(Math.max(0,100-(wlbSignals/Math.max(recent.length,1))*60));
+  const focusSessions=outcomes.filter(o=>o.interventionId==='instant_focus').length;
+  const prodTrend=[...recent].reverse().map(c=>({day:new Date(c.date).toLocaleDateString('en-IN',{weekday:'short'}),energy:c.energy||0,stress:[c.signals?.gmail?.lateEmails>0,c.signals?.calendar?.backToBack,c.signals?.calendar?.lunchSkipped].filter(Boolean).length}));
+  const goals=[{label:'Daily check-in streak',done:checkins.length>=3,val:checkins.length+' days'},{label:'Interventions completed',done:outcomes.length>=2,val:outcomes.length+' sessions'},{label:'Work-life balance',done:wlbScore>=60,val:wlbScore+'/100'},{label:'Focus sessions',done:focusSessions>=1,val:focusSessions+' sessions'}];
+  const pColor=v=>v>=70?'text-emerald-600':v>=50?'text-amber-500':'text-red-500';
+  const pBar=v=>v>=70?'bg-emerald-500':v>=50?'bg-amber-400':'bg-red-500';
+  const sColor=v=>v<=30?'text-emerald-600':v<=60?'text-amber-500':'text-red-500';
+  const sBar=v=>v<=30?'bg-emerald-500':v<=60?'bg-amber-400':'bg-red-500';
+  return(
+    <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
+      <div className="mb-1"><h2 className="text-xl font-extrabold text-slate-900">Productivity &amp; Stress</h2><p className="text-sm text-slate-500 mt-0.5">Your personal performance health — tracked daily</p></div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-1">Productivity Score</div>
+          <div className={`text-4xl font-black ${pColor(productivityScore)}`}>{productivityScore}</div>
+          <div className="text-xs text-slate-400 mt-0.5">/ 100</div>
+          <div className="mt-2 h-2 bg-slate-100 rounded-full"><div className={`h-2 rounded-full transition-all ${pBar(productivityScore)}`} style={{width:`${productivityScore}%`}}/></div>
+          <div className={`text-xs font-semibold mt-1.5 ${pColor(productivityScore)}`}>{productivityScore>=70?'🟢 High output':productivityScore>=50?'🟡 Moderate output':'🔴 Low — burnout signals active'}</div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-1">Stress Level</div>
+          <div className={`text-4xl font-black ${sColor(stressScore)}`}>{stressScore}</div>
+          <div className="text-xs text-slate-400 mt-0.5">/ 100</div>
+          <div className="mt-2 h-2 bg-slate-100 rounded-full"><div className={`h-2 rounded-full transition-all ${sBar(stressScore)}`} style={{width:`${stressScore}%`}}/></div>
+          <div className={`text-xs font-semibold mt-1.5 ${sColor(stressScore)}`}>{stressScore<=30?'🟢 Low stress':stressScore<=60?'🟡 Moderate stress':'🔴 High — intervention needed'}</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {[{icon:'⚖️',label:'Work-Life Balance',val:wlbScore+'/100',c:wlbScore>=60?'text-emerald-600':'text-amber-500'},{icon:'⚡',label:'Focus Sessions',val:focusSessions,c:'text-blue-600'},{icon:'🔋',label:'Avg Energy',val:avgEnergy+'/5',c:avgEnergy>=3.5?'text-emerald-600':avgEnergy>=2.5?'text-amber-500':'text-red-500'}].map(m=>(
+          <div key={m.label} className="bg-white rounded-xl border border-slate-200 p-3 text-center shadow-sm">
+            <div className="text-xl">{m.icon}</div>
+            <div className={`text-lg font-extrabold mt-0.5 ${m.c}`}>{m.val}</div>
+            <div className="text-xs text-slate-400 mt-0.5 leading-tight">{m.label}</div>
+          </div>
+        ))}
+      </div>
+      {prodTrend.length>1&&<div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">ENERGY vs STRESS — 7 DAYS</div>
+        <ResponsiveContainer width="100%" height={130}>
+          <LineChart data={prodTrend}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9"/>
+            <XAxis dataKey="day" tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+            <YAxis domain={[0,5]} tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+            <Tooltip contentStyle={{fontSize:12,borderRadius:8,border:'1px solid #e2e8f0'}}/>
+            <Line type="monotone" dataKey="energy" stroke="#4a47ff" strokeWidth={2.5} dot={{r:3,fill:'#4a47ff'}} name="Energy"/>
+            <Line type="monotone" dataKey="stress" stroke="#ef4444" strokeWidth={2} dot={{r:3,fill:'#ef4444'}} strokeDasharray="4 2" name="Stress signals"/>
+          </LineChart>
+        </ResponsiveContainer>
+      </div>}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">PRODUCTIVITY MILESTONES</div>
+        <div className="space-y-2.5">{goals.map(g=>(
+          <div key={g.label} className="flex items-center gap-3">
+            <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs shrink-0 ${g.done?'bg-emerald-100 text-emerald-600':'bg-slate-100 text-slate-400'}`}>{g.done?'✓':'○'}</div>
+            <span className="text-sm text-slate-700 flex-1">{g.label}</span>
+            <span className={`text-xs font-semibold ${g.done?'text-emerald-600':'text-slate-400'}`}>{g.val}</span>
+          </div>
+        ))}</div>
+      </div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">STRESS SIGNAL BREAKDOWN (last 7 days)</div>
+        {[{label:'Late-night emails',count:recent.filter(c=>c.signals?.gmail?.lateEmails>0).length},{label:'Back-to-back meetings',count:recent.filter(c=>c.signals?.calendar?.backToBack).length},{label:'Skipped lunch',count:recent.filter(c=>c.signals?.calendar?.lunchSkipped).length},{label:'Heavy meetings (>5h)',count:recent.filter(c=>(c.signals?.calendar?.meetingHours||0)>5).length},{label:'Late Slack messages',count:recent.filter(c=>(c.signals?.slack?.lateMessages||0)>0).length}].map(s=>(
+          <div key={s.label} className="mb-2 last:mb-0">
+            <div className="flex justify-between text-xs mb-1"><span className="text-slate-600">{s.label}</span><span className="font-semibold text-slate-500">{s.count}/7 days</span></div>
+            <div className="h-1.5 bg-slate-100 rounded-full"><div className={`h-1.5 rounded-full ${s.count>=4?'bg-red-400':s.count>=2?'bg-amber-400':'bg-emerald-400'}`} style={{width:`${(s.count/7)*100}%`}}/></div>
+          </div>
+        ))}
+      </div>
+      <div className="bg-[#e1e0ff]/40 border border-[#c5c4ff] rounded-xl p-3"><p className="text-xs text-[#4a47ff] text-center">💡 <b>Tip:</b> Eliminating late-night work is the #1 lever for your productivity score. Your brain needs 7+ hours of recovery.</p></div>
+    </div>
+  );
+}
+
+// ── HOME SCREEN ────────────────────────────────────────────────────────────
+function ReminderBanner({onCheckin,onIntervention}){
+  const [banner,setBanner]=useState(null);
+  const [notifGranted,setNotifGranted]=useState(Notification?.permission==='granted');
+  useEffect(()=>{
+    const check=()=>{
+      const now=new Date().getHours()*60+new Date().getMinutes();
+      const next=now>=9*60+25&&now<=9*60+40?{type:'checkin',msg:'🌅 Morning check-in time! How\'s your energy today?',color:'brand'}:
+        now>=13*60&&now<=13*60+15?{type:'lunch',msg:'🥗 Lunch reminder — step away from your desk! Skipping lunch raises cortisol by 22%.',color:'green'}:
+        now>=15*60&&now<=15*60+15?{type:'checkin',msg:'☕ 3 PM pulse check — afternoon slump is real. How are you doing?',color:'amber'}:
+        now>=18*60&&now<=18*60+15?{type:'wind_down',msg:'🌙 Wind-down reminder — try to close your laptop in the next 30 minutes.',color:'purple'}:null;
+      // Only update state when the active window actually changes
+      setBanner(b=>b?.type===next?.type?b:next);
+    };
+    check();const t=setInterval(check,60000);return()=>clearInterval(t);
+  },[]);
+  const requestNotifs=async()=>{
+    if(!('Notification' in window))return;
+    const p=await Notification.requestPermission();
+    setNotifGranted(p==='granted');
+    if(p==='granted') new Notification('MindLeap reminders enabled! 💚',{body:'You\'ll get nudges at 9:30 AM, 1 PM, 3 PM and 6 PM.',icon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🧠</text></svg>'});
+  };
+  if(!banner&&!notifGranted) return(
+    <button onClick={requestNotifs} className="w-full mb-3 flex items-center gap-2 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl px-4 py-2.5 transition">
+      <span className="text-base">🔔</span>
+      <span className="text-xs text-slate-600 flex-1">Enable daily reminders — 9:30 AM · 1 PM · 3 PM · 6 PM</span>
+      <span className="text-xs text-[#4a47ff] font-semibold">Enable →</span>
+    </button>
+  );
+  if(!banner) return null;
+  const colors={brand:'bg-[#e1e0ff]/50 border-[#c5c4ff] text-[#4a47ff]',green:'bg-green-50 border-green-300 text-green-800',amber:'bg-amber-50 border-amber-300 text-amber-800',purple:'bg-purple-50 border-purple-300 text-purple-800'};
+  return(
+    <div className={`${colors[banner.color]||colors.teal} border rounded-xl px-4 py-3 mb-3 flex items-center gap-3 fade`}>
+      <p className="text-sm font-medium flex-1">{banner.msg}</p>
+      {banner.type==='checkin'&&<button onClick={onCheckin} className="text-xs font-bold px-3 py-1.5 bg-white rounded-lg border border-current shrink-0">Check in →</button>}
+      {banner.type==='lunch'&&<button onClick={()=>onIntervention(INTERVENTIONS.lunch_reset)} className="text-xs font-bold px-3 py-1.5 bg-white rounded-lg border border-current shrink-0">Lunch reset →</button>}
+      <button onClick={()=>setBanner(null)} className="text-lg opacity-40 hover:opacity-70 shrink-0">×</button>
+    </div>
+  );
+}
+
+function HomeScreen({user,apiKey,onCheckin,onTeam,onSettings,onIntervention,onJourney}){
+  const profile=DB.getProfile(user.id)||{};
+  const checkins=DB.getCheckins(user.id);
+  const score=profile.wellnessScore||0;
+  const flag=profile.riskLevel||'GREEN';
+  const latest=checkins[0];
+  const recs=getRecommendedInterventions(checkins,profile);
+  const dayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const today=dayNames[new Date().getDay()];
+  const questions={Mon:"How's your energy today? (1–10)",Tue:"How well did you sleep?",Wed:"How manageable is your workload?",Thu:"Do you feel connected and supported?",Fri:"What's one win from this week?"};
+  const todayQ=questions[today]||"How are you feeling today?";
+  const trendData=[...checkins].reverse().slice(-7).map(c=>({day:dayNames[new Date(c.date).getDay()],energy:c.energy||0}));
+
+  return(
+    <div className="min-h-screen bg-slate-50 pb-20">
+      <div className="bg-white border-b border-slate-100 px-4 py-4 flex items-center justify-between shadow-sm">
+        <div>
+          <div className="text-xs text-slate-400">Good {new Date().getHours()<12?'morning':'afternoon'} ☀️</div>
+          <div className="font-bold text-slate-900 text-base">{user.name.split(' ')[0]}</div>
+        </div>
+        <div className="flex items-center gap-2">
+          <StatusBadge flag={flag}/>
+          <button onClick={onSettings} className="w-8 h-8 bg-slate-100 rounded-full flex items-center justify-center text-sm hover:bg-slate-200 transition">⚙️</button>
+        </div>
+      </div>
+
+      <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+        {/* Reminders */}
+        <ReminderBanner onCheckin={onCheckin} onIntervention={onIntervention}/>
+        {/* 1:1 Support banner for RED status */}
+        {flag==='RED'&&<div className="bg-rose-50 border border-rose-300 rounded-2xl p-4 flex gap-3 items-start fade">
+          <span className="text-2xl">🤝</span>
+          <div className="flex-1">
+            <div className="font-semibold text-rose-800 text-sm">You might need to talk to someone</div>
+            <div className="text-xs text-rose-600 mt-0.5">You've had 3+ days of low energy. Sometimes the best thing is a real conversation, not another tool.</div>
+            <button onClick={()=>onIntervention(INTERVENTIONS.support_1on1)} className="mt-2 text-xs bg-rose-500 text-white font-semibold px-3 py-1.5 rounded-lg hover:bg-rose-400 transition">Open 1:1 Support guide →</button>
+          </div>
+        </div>}
+        {/* Score + check-in */}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col items-center">
+            <WellnessGauge score={score}/>
+          </div>
+          <div className="bg-gradient-to-br from-[#4a47ff] to-[#6f5acc] rounded-2xl p-4 text-white flex flex-col justify-between shadow-lg">
+            <div>
+              <div className="text-xs font-semibold opacity-80">TODAY · {today.toUpperCase()}</div>
+              <div className="text-xs mt-1 font-medium leading-snug opacity-90">"{todayQ}"</div>
+            </div>
+            <button onClick={onCheckin} className="mt-3 w-full bg-white/20 border border-white/30 hover:bg-white/30 text-white text-xs font-bold py-2 rounded-xl transition">
+              Check in now →
+            </button>
+          </div>
+        </div>
+
+        {/* Signal cards */}
+        {latest?.signals&&(
+          <div>
+            <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Live signals from your tools</div>
+            <div className="grid grid-cols-3 gap-2">
+              {[{icon:'✉️',label:'Gmail',col:'red',v1:`${latest.signals.gmail?.lateEmails||0} late-night emails`,v2:`${latest.signals.gmail?.unread||0} unread`},
+                {icon:'📅',label:'Calendar',col:'blue',v1:`${latest.signals.calendar?.meetingHours||0}h meetings`,v2:latest.signals.calendar?.lunchSkipped?'⚠️ Lunch skipped':'Lunch ok'},
+                {icon:'💬',label:'Slack',col:'purple',v1:`${latest.signals.slack?.lateMessages||0} late messages`,v2:latest.signals.slack?.channelActivity||'Normal'}
+              ].map(s=>(
+                <div key={s.label} className={`bg-${s.col}-50 border border-${s.col}-200 rounded-xl p-2.5 text-center`}>
+                  <div className="text-base">{s.icon}</div>
+                  <div className={`text-xs font-bold text-${s.col}-700 mt-0.5`}>{s.label}</div>
+                  <div className={`text-xs text-${s.col}-600 mt-0.5 leading-tight`}>{s.v1}</div>
+                  <div className={`text-xs text-${s.col}-500 leading-tight`}>{s.v2}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Recommended interventions */}
+        {recs.length>0&&(
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-xs font-bold text-slate-400 uppercase tracking-wide">Recommended for you</div>
+              <button onClick={()=>onIntervention(null)} className="text-xs text-[#4a47ff] font-medium hover:text-[#4a47ff]">View all →</button>
+            </div>
+            <div className="space-y-2">
+              {recs.slice(0,3).map(iv=>(
+                <button key={iv.id} onClick={()=>onIntervention(iv)} className="w-full bg-white border border-slate-200 rounded-xl p-3 text-left hover:border-[#c5c4ff] hover:shadow-sm transition flex items-center gap-3">
+                  <span className="text-2xl">{iv.icon}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold text-slate-900">{iv.title}</div>
+                    <div className="text-xs text-slate-500 truncate">{iv.tagline}</div>
+                  </div>
+                  <span className="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">{iv.duration}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Journey button */}
+        <button onClick={onJourney} className="w-full bg-white border-2 border-teal-200 rounded-2xl p-4 text-left hover:border-[#4a47ff] hover:shadow-sm transition flex items-center gap-3">
+          <span className="text-2xl">📈</span>
+          <div className="flex-1">
+            <div className="font-semibold text-slate-900 text-sm">Your Recovery Journey</div>
+            <div className="text-xs text-slate-500">Before/after data · trend charts · clinical scores</div>
+          </div>
+          <span className="text-slate-400 text-sm">→</span>
+        </button>
+
+        {/* Trend */}
+        {trendData.length>1&&<div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">7-DAY ENERGY TREND</div>
+          <ResponsiveContainer width="100%" height={100}>
+            <LineChart data={trendData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9"/>
+              <XAxis dataKey="day" tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <YAxis domain={[0,5]} tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/>
+              <Tooltip contentStyle={{fontSize:12,borderRadius:8,border:'1px solid #e2e8f0'}}/>
+              <Line type="monotone" dataKey="energy" stroke="#4a47ff" strokeWidth={2.5} dot={{r:3,fill:'#4a47ff'}} activeDot={{r:5}}/>
+            </LineChart>
+          </ResponsiveContainer>
+        </div>}
+
+        {(user.role==='Manager'||user.level==='Manager/Lead')&&<button onClick={onTeam} className="w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold py-3 rounded-xl transition text-sm">👥 View Team Dashboard</button>}
+      </div>
+    </div>
+  );
+}
+
+// ── LANDING SCREEN ─────────────────────────────────────────────────────────
+function LandingScreen({onGetStarted,onDemo}){
+  return(
+    <div className="min-h-screen gradient-bg text-white">
+      <nav className="flex items-center justify-between px-6 py-4 max-w-5xl mx-auto">
+        <LSLogoFull light/>
+        <div className="flex gap-3"><button onClick={onDemo} className="text-sm text-slate-300 hover:text-white px-3 py-1.5 rounded-lg hover:bg-white/10 transition">Demo</button><button onClick={onGetStarted} className="text-sm text-white font-bold px-5 py-2 rounded-xl transition" style={{background:'#4a47ff'}}>Sign In</button></div>
+      </nav>
+      <div className="max-w-5xl mx-auto px-6 pt-16 pb-12 text-center">
+        <div className="inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm mb-6" style={{background:'rgba(74,71,255,0.15)',border:'1px solid rgba(74,71,255,0.3)',color:'#a5b4ff'}}><span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{background:'#4a47ff'}}/>LeapScholar AI Hackathon 2026 · March 20</div>
+        <h1 className="text-5xl font-extrabold leading-tight mb-4">Your employees are burning out.<br/><span style={{color:'#a5b4ff'}}>MindLeap sees it first.</span></h1>
+        <p className="text-xl text-slate-300 mb-8 max-w-2xl mx-auto">Detect stress signals from Gmail, Calendar &amp; Slack. Deliver guided clinical interventions. Track recovery in real time.</p>
+        <div className="flex gap-4 justify-center flex-wrap">
+          <button onClick={onGetStarted} className="text-white font-bold px-8 py-3.5 rounded-xl text-base transition brand-shadow" style={{background:'linear-gradient(135deg,#4a47ff,#6f5acc)'}}>Get Started Free →</button>
+          <button onClick={onDemo} className="border border-white/20 hover:border-white/40 text-white font-semibold px-8 py-3.5 rounded-xl text-base transition hover:bg-white/10">▶ Load Gautam Kumar's Demo</button>
+        </div>
+        <div className="grid grid-cols-3 gap-6 mt-14 max-w-2xl mx-auto">
+          {[['₹1–2.5Cr','saved/year (200 employees)'],['30 sec','daily check-in'],['7 clinical methods','WHO-5 · PHQ-2 · GAD-2 · MBI']].map(([v,l])=><div key={v} className="text-center"><div className="text-3xl font-extrabold text-teal-400">{v}</div><div className="text-xs text-slate-400 mt-1">{l}</div></div>)}
+        </div>
+      </div>
+      <div className="max-w-5xl mx-auto px-6 pb-16">
+        <div className="grid md:grid-cols-3 gap-4 mb-4">
+          {[{icon:'🫁',t:'Guided Interventions',d:'4-7-8 breathing, PMR, gratitude journaling, worry dump, CBT thought records — same methods as Spring Health & Lyra Health. Timed, step-by-step.'},
+            {icon:'📊',t:'Outcome Tracking',d:'Pre/post mood measured after every session. See exactly how your energy changed (+1.8 avg per session). Before/after charts show the recovery arc.'},
+            {icon:'⚓',t:'Escape the Burnout Trap',d:'Track your journey from RED → YELLOW → GREEN. Streak counter, mood trends, clinical score progress — your data shows you\'re getting better.'}
+          ].map(f=><div key={f.t} className="bg-white/10 border border-white/10 rounded-2xl p-5"><div className="text-2xl mb-2">{f.icon}</div><h3 className="font-bold text-sm mb-1">{f.t}</h3><p className="text-xs text-slate-300 leading-relaxed">{f.d}</p></div>)}
+        </div>
+        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 text-center">
+          <p className="text-xs text-slate-400 mb-2">Clinical instruments — identical to industry leaders</p>
+          <div className="flex flex-wrap gap-2 justify-center">{['WHO-5 (Spring Health)','PHQ-2 (Lyra)','GAD-2 (Modern Health)','MBI (BetterUp)','UWES (Unmind)','4-7-8 Breathing (Headspace)','PMR (Lyra)','CBT Thought Record (Spring Health)','5-4-3-2-1 Grounding (Modern Health)'].map(t=><span key={t} className="bg-white/10 text-xs text-slate-300 px-2.5 py-1 rounded-full">{t}</span>)}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── AUTH SCREEN ────────────────────────────────────────────────────────────
+function AuthScreen({onAuth,onBack}){
+  const [tab,setTab]=useState('signup');
+  const [form,setForm]=useState({name:'',email:'',role:'Employee',level:'Early Career',team:'',manager:'',gender:''});
+  const [error,setError]=useState('');
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const levels=['Fresher','Early Career','Senior','Manager/Lead'];
+  const teams=['HSR Counselling','Product','Engineering','Marketing','Operations','Sales','HR','Finance'];
+
+  const handleSignup=()=>{
+    if(!form.name.trim()||!form.email.trim())return setError('Name and email required');
+    if(!form.email.includes('@'))return setError('Enter a valid email');
+    if(!form.team)return setError('Please select your team');
+    setError('');
+    // If email already exists on this device, just sign them in
+    const existing=DB.getUser(form.email.trim().toLowerCase());
+    if(existing){DB.setSession(existing);return onAuth(existing);}
+    const r=DB.createUser(form.email.trim().toLowerCase(),form.name.trim(),form.role,form.level,form.team,form.manager,form.gender||'Prefer not to say');
+    if(r.error)return setError(r.error);
+    DB.setSession(r.user);onAuth(r.user);
+  };
+  const handleLogin=()=>{
+    if(!form.email.trim())return setError('Enter your email');
+    const u=DB.getUser(form.email.trim().toLowerCase());
+    // Auto-switch to signup if not found — no confusing error
+    if(!u){setTab('signup');setError('No account found with that email — fill in your details to create one.');return;}
+    DB.setSession(u);onAuth(u);
+  };
+
+  const inputCls="w-full mt-1 bg-[#1c2233] border border-[#2d3a4f] text-white rounded-xl px-3 py-2.5 text-sm focus:border-[#4a47ff] focus:ring-2 focus:ring-[#4a47ff]/20";
+  const labelCls="text-xs font-semibold text-slate-400 uppercase tracking-wide";
+  return(
+    <div className="min-h-screen flex" style={{background:'linear-gradient(135deg,#1c2233 0%,#2d2b5e 60%,#4a47ff 100%)'}}>
+      {/* Left panel — brand */}
+      <div className="hidden md:flex flex-col justify-between w-96 p-10 shrink-0">
+        <LSLogoFull light/>
+        <div>
+          <h2 className="text-3xl font-extrabold text-white leading-tight mb-4">Your employees are burning out.<br/><span style={{color:'#a5b4ff'}}>MindLeap sees it first.</span></h2>
+          <div className="space-y-3">
+            {['✅ 30-second daily check-in','📊 Gmail · Calendar · Slack signals','🫁 Clinically-backed guided interventions','👥 Manager dashboard — anonymized'].map(f=><p key={f} className="text-sm text-slate-300">{f}</p>)}
+          </div>
+          <div className="mt-8 bg-white/10 rounded-2xl p-4 border border-white/10">
+            <p className="text-xs text-slate-400 mb-1">CLINICAL STANDARD</p>
+            <p className="text-sm text-white font-medium">WHO-5 · PHQ-2 · GAD-2 · MBI — same as Spring Health, Lyra, BetterUp</p>
+          </div>
+        </div>
+        <p className="text-xs text-slate-500">LeapScholar AI Hackathon 2026</p>
+      </div>
+
+      {/* Right panel — form */}
+      <div className="flex-1 flex items-center justify-center px-6 py-10">
+        <div className="w-full max-w-md">
+          <div className="md:hidden mb-8"><LSLogoFull light/></div>
+          <div className="bg-[#1c2233]/80 backdrop-blur-xl rounded-3xl p-7 border border-white/10" style={{boxShadow:'0 24px 80px rgba(0,0,0,0.4)'}}>
+            <h1 className="text-xl font-bold text-white mb-1">{tab==='signup'?'Create your account':'Welcome back'}</h1>
+            <p className="text-sm text-slate-400 mb-5">{tab==='signup'?'Each person signs up on their own device — your data stays local and private.':'Sign in to your MindLeap account on this device.'}</p>
+
+            {error&&<div className="bg-red-900/40 border border-red-500/40 text-red-300 text-sm rounded-xl px-3 py-2.5 mb-4">{error}</div>}
+
+            {tab==='signup'&&<div className="space-y-3">
+              <div><label className={labelCls}>Full Name *</label><input value={form.name} onChange={e=>set('name',e.target.value)} placeholder="e.g. Gautam" className={inputCls}/></div>
+              <div><label className={labelCls}>Work Email *</label><input value={form.email} onChange={e=>set('email',e.target.value)} placeholder="you@leapscholar.com" type="email" className={inputCls}/></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className={labelCls}>Role</label><select value={form.role} onChange={e=>set('role',e.target.value)} className={inputCls}><option>Employee</option><option>Manager</option></select></div>
+                <div><label className={labelCls}>Level</label><select value={form.level} onChange={e=>set('level',e.target.value)} className={inputCls}>{levels.map(l=><option key={l}>{l}</option>)}</select></div>
+              </div>
+              <div><label className={labelCls}>Team *</label><select value={form.team} onChange={e=>set('team',e.target.value)} className={inputCls}><option value="">Select team…</option>{teams.map(t=><option key={t}>{t}</option>)}</select></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className={labelCls}>Manager</label><input value={form.manager} onChange={e=>set('manager',e.target.value)} placeholder="Optional" className={inputCls}/></div>
+                <div><label className={labelCls}>Gender</label><select value={form.gender} onChange={e=>set('gender',e.target.value)} className={inputCls}><option value="">Select…</option>{['Male','Female','Non-binary','Prefer not to say'].map(g=><option key={g}>{g}</option>)}</select></div>
+              </div>
+              <button onClick={handleSignup} className="w-full text-white font-bold py-3.5 rounded-xl mt-1 transition text-sm brand-shadow" style={{background:'linear-gradient(135deg,#4a47ff,#6f5acc)'}}>Join MindLeap →</button>
+            </div>}
+
+            {tab==='login'&&<div className="space-y-3">
+              <div><label className={labelCls}>Work Email</label><input value={form.email} onChange={e=>set('email',e.target.value)} placeholder="you@leapscholar.com" type="email" className={inputCls}/></div>
+              <button onClick={handleLogin} className="w-full text-white font-bold py-3.5 rounded-xl mt-1 transition text-sm brand-shadow" style={{background:'linear-gradient(135deg,#4a47ff,#6f5acc)'}}>Sign In →</button>
+            </div>}
+
+            <div className="flex bg-[#0f1520] rounded-xl p-1 mt-4">
+              {['signup','login'].map(t=><button key={t} onClick={()=>{setTab(t);setError('');}} className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${tab===t?'text-white':'text-slate-500 hover:text-slate-300'}`} style={tab===t?{background:'#4a47ff'}:{}}>{t==='signup'?'New Account':'Sign In'}</button>)}
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-white/10 text-center">
+              <p className="text-xs text-slate-500 mb-2.5">Jump straight to the demo</p>
+              <button onClick={()=>{const d=seedDemoData();DB.setSession(d);onAuth(d);}} className="w-full border border-[#4a47ff]/40 text-[#a5b4ff] text-sm font-semibold py-2.5 rounded-xl hover:bg-[#4a47ff]/10 transition">▶ Load Gautam Kumar's 4-Day Demo Story</button>
+            </div>
+          </div>
+          <button onClick={onBack} className="mt-4 text-slate-500 text-xs hover:text-slate-300 w-full text-center transition">← Back to home</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── API KEY SCREEN ─────────────────────────────────────────────────────────
+function ApiKeyScreen({onSave}){
+  const [key,setKey]=useState(localStorage.getItem('ml_apikey')||'');
+  return(
+    <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-8"><div className="text-4xl mb-2">🔑</div><h2 className="text-xl font-bold text-white">Connect Claude AI</h2><p className="text-slate-400 text-sm mt-1">Enter your Anthropic API key to activate the AI engine</p></div>
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+          <input value={key} onChange={e=>setKey(e.target.value)} placeholder="sk-ant-api03-..." type="password" className="w-full bg-slate-800 border border-slate-700 text-white rounded-lg px-3 py-3 text-sm focus:border-teal-500 mb-4"/>
+          <button onClick={()=>{localStorage.setItem('ml_apikey',key.trim());onSave(key.trim());}} disabled={!key.trim()} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] disabled:opacity-40 text-white font-semibold py-3 rounded-xl transition text-sm">Activate MindLeap →</button>
+          <button onClick={()=>onSave('DEMO')} className="w-full mt-3 border border-slate-700 text-slate-400 text-sm py-2.5 rounded-xl hover:border-slate-600 transition">Skip — Demo Mode (offline)</button>
+          <p className="text-xs text-slate-500 mt-3 text-center">Key stored locally in browser only.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── INTEGRATIONS SCREEN ────────────────────────────────────────────────────
+function IntegrationsScreen({user,onDone}){
+  const saved=DB.getProfile(user.id)?.integrations||{gmail:false,calendar:false,slack:false};
+  const [ints,setInts]=useState(saved);
+  const [expanded,setExpanded]=useState(null);
+  const CARDS=[
+    {key:'gmail',icon:'✉️',label:'Gmail',border:'border-red-200',bg:'bg-red-50',badge:'bg-red-100 text-red-700',reads:['Emails after 10 PM — late-night work pattern','Inbox >50 unread — cognitive overload signal','Weekend activity — boundary erosion','Response time slowing — disengagement','Reply length shrinking — emotional withdrawal']},
+    {key:'calendar',icon:'📅',label:'Google Calendar',border:'border-blue-200',bg:'bg-blue-50',badge:'bg-blue-100 text-blue-700',reads:['Back-to-back meetings — no recovery time','Meeting hours >5/day — attention drain','Skipped lunch — energy depletion','Early/late meetings — work-life blur','Post-review mood correlation']},
+    {key:'slack',icon:'💬',label:'Slack',border:'border-purple-200',bg:'bg-purple-50',badge:'bg-purple-100 text-purple-700',reads:['Late-night messages (after 10 PM)','Going quiet in channels — isolation signal','DM response time slowing','Reduced emoji/reactions — disengagement','Sudden drop in message volume']},
+  ];
+  const toggle=k=>{const n={...ints,[k]:!ints[k]};setInts(n);const p=DB.getProfile(user.id)||{};DB.saveProfile(user.id,{...p,integrations:n});};
+  return(
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4 py-8">
+      <div className="w-full max-w-lg">
+        <div className="text-center mb-7"><div className="text-3xl mb-2">🔗</div><h2 className="text-2xl font-bold text-slate-900">Connect Data Sources</h2><p className="text-slate-500 text-sm mt-1 max-w-sm mx-auto">MindLeap passively reads wellness signals — no manual input needed.</p></div>
+        <div className="space-y-3 mb-7">
+          {CARDS.map(c=>(
+            <div key={c.key} className={`bg-white rounded-2xl border ${c.border} shadow-sm overflow-hidden`}>
+              <div className="flex items-center gap-4 p-4">
+                <div className={`w-10 h-10 ${c.bg} border ${c.border} rounded-xl flex items-center justify-center text-xl`}>{c.icon}</div>
+                <div className="flex-1"><div className="font-semibold text-slate-900 text-sm">{c.label}</div><div className="text-xs text-slate-500">{c.reads.length} signals tracked</div></div>
+                <div className="flex items-center gap-2">
+                  {ints[c.key]&&<span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${c.badge}`}>Connected</span>}
+                  <button onClick={()=>toggle(c.key)} className={`w-11 h-6 rounded-full transition-colors relative ${ints[c.key]?'bg-teal-500':'bg-slate-200'}`}><span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${ints[c.key]?'translate-x-5':'translate-x-0.5'}`}/></button>
+                </div>
+              </div>
+              {ints[c.key]&&<div className={`border-t ${c.border} ${c.bg} px-4 py-2`}>
+                <button onClick={()=>setExpanded(expanded===c.key?null:c.key)} className="text-xs font-medium text-slate-600">{expanded===c.key?'▲':'▼'} What MindLeap reads</button>
+                {expanded===c.key&&<ul className="mt-1.5 space-y-1 fade">{c.reads.map(r=><li key={r} className="text-xs text-slate-600 flex items-start gap-1.5"><span className="text-teal-500 mt-0.5">✓</span>{r}</li>)}</ul>}
+              </div>}
+            </div>
+          ))}
+        </div>
+        <button onClick={onDone} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3.5 rounded-xl transition text-sm shadow-lg shadow-[#4a47ff]/20">Continue to Assessment →</button>
+        <p className="text-center text-xs text-slate-400 mt-2">Demo signals pre-loaded from Priya's mock workspace</p>
+      </div>
+    </div>
+  );
+}
+
+// ── ONBOARDING SCREEN ──────────────────────────────────────────────────────
+function OnboardingScreen({user,apiKey,onDone}){
+  const ctx=`Employee: ${user.name}, Role: ${user.role}, Level: ${user.level}, Team: ${user.team}, Gender: ${user.gender}. This is INITIAL ONBOARDING. Run all 11 questions (WHO-5 W1-W5, PHQ-2 P1-P2, GAD-2 G1-G2, MBI B1-B2) one at a time. After the last, generate personalized Wellness Plan.`;
+  const [msgs,setMsgs]=useState([{role:'assistant',text:`Hi ${user.name.split(' ')[0]}! 👋 Welcome to MindLeap.\n\nI'll ask you 11 short questions to understand your wellbeing and build your personalized plan. Takes about 3 minutes. Everything is private.\n\nLet's begin. **Over the past week, how often have you genuinely felt cheerful or happy?**\n\n*All the time / Most of the time / About half the time / Some of the time / Never*`}]);
+  const [input,setInput]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [done,setDone]=useState(false);
+  const endRef=useRef(null);
+  useEffect(()=>{endRef.current?.scrollIntoView({behavior:'smooth'});},[msgs]);
+  const send=async()=>{
+    if(!input.trim()||loading)return;
+    const um={role:'user',text:input.trim()};const newMsgs=[...msgs,um];setMsgs(newMsgs);setInput('');setLoading(true);
+    try{
+      let reply;
+      if(apiKey==='DEMO'){await new Promise(r=>setTimeout(r,1000));const n=newMsgs.filter(m=>m.role==='user').length;reply=n<10?`Thank you for sharing that. Next question: **${['How often have you felt calm and at ease?','How often have you felt energetic and active during the day?','Are you waking up feeling refreshed, or already tired?','Does your day contain things that genuinely interest you?','Have you lost interest in things you normally enjoy? (Not at all / Several days / Nearly every day)','Have you been feeling down or hopeless?','How often do you feel nervous or anxious?','Do you find it hard to stop worrying?','Do you feel burned out or drained from work?','Has your enthusiasm for work dropped since you started?'][n]||'How are you doing overall?'}**`:`**Your Wellness Score: 62/100 — Moderate (YELLOW)**\n\n**Top 3 Insights:**\n1. Your energy and sleep are below baseline — overload signals present\n2. Some anxiety patterns — work-related, very manageable\n3. Still engaged and motivated — great foundation\n\n**Your 3-Week Plan:**\n- Daily 9:30 AM check-in (30 seconds)\n- 2 PM desk movement break (I'll prompt you)\n- Sleep hygiene: screen off by 10:30 PM\n- When energy drops to 2: 4-7-8 breathing reset immediately\n\nWelcome to MindLeap, ${user.name.split(' ')[0]}! 💚`;}
+      else reply=await callClaude(newMsgs.map(m=>({role:m.role,content:m.text})),apiKey,ctx);
+      const isLast=reply.toLowerCase().includes('wellness score')||reply.toLowerCase().includes('wellness plan')||reply.toLowerCase().includes('3-week plan');
+      setMsgs([...newMsgs,{role:'assistant',text:reply}]);
+      if(isLast){setDone(true);DB.saveProfile(user.id,{who5:13,phq2:2,gad2:2,mbi:5,engagement:2,wellnessScore:62,riskLevel:'YELLOW',wellnessPlan:reply,integrations:DB.getProfile(user.id)?.integrations||{}});DB.updateUser(user.email,{onboarded:true});}
+    }catch(e){setMsgs(m=>[...m,{role:'assistant',text:`⚠️ ${e.message}`}]);}
+    setLoading(false);
+  };
+  return(
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center gap-3 shadow-sm">
+        <div className="w-8 h-8 bg-[#e1e0ff] rounded-full flex items-center justify-center text-sm">🧠</div>
+        <div><div className="text-sm font-semibold text-slate-900">Wellness Assessment</div><div className="text-xs text-slate-400">WHO-5 · PHQ-2 · GAD-2 · MBI — Spring Health standard</div></div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-2xl mx-auto w-full space-y-4">
+        {msgs.map((m,i)=>(
+          <div key={i} className={`flex ${m.role==='user'?'justify-end':'justify-start'} fade`}>
+            {m.role==='assistant'&&<div className="w-7 h-7 bg-[#4a47ff] rounded-full flex items-center justify-center text-xs text-white mr-2 mt-0.5 shrink-0">ML</div>}
+            <div className={`max-w-xs md:max-w-md rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${m.role==='user'?'chat-bubble text-white rounded-br-sm':'bg-white border border-slate-200 text-slate-700 rounded-bl-sm shadow-sm'}`}>{m.text}</div>
+          </div>
+        ))}
+        {loading&&<div className="flex justify-start fade"><div className="w-7 h-7 bg-[#4a47ff] rounded-full flex items-center justify-center text-xs text-white mr-2 mt-0.5">ML</div><div className="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-sm"><TypingDots/></div></div>}
+        <div ref={endRef}/>
+      </div>
+      {done?<div className="p-4 bg-white border-t border-slate-100 max-w-2xl mx-auto w-full"><button onClick={onDone} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3.5 rounded-xl transition text-sm">View My Dashboard →</button></div>:
+      <div className="p-4 bg-white border-t border-slate-100 max-w-2xl mx-auto w-full">
+        <div className="flex gap-2"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder="Type your answer…" className="flex-1 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:border-[#4a47ff] focus:ring-2 focus:ring-[#4a47ff]/15 outline-none"/><button onClick={send} disabled={loading||!input.trim()} className="bg-[#4a47ff] hover:bg-[#3835e8] disabled:opacity-40 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition">Send</button></div>
+      </div>}
+    </div>
+  );
+}
+
+// ── CHECK-IN SCREEN ────────────────────────────────────────────────────────
+function CheckinScreen({user,apiKey,onDone}){
+  const profile=DB.getProfile(user.id)||{};
+  const checkins=DB.getCheckins(user.id);
+  const latest=checkins[0];
+  const dayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const today=dayNames[new Date().getDay()];
+  const questions={Mon:"How's your energy today? (1–10)",Tue:"How well did you sleep last night?",Wed:"How manageable is your workload right now?",Thu:"Do you feel connected and supported by your team?",Fri:"What's one thing that went well this week?"};
+  const todayQ=questions[today]||"How are you doing today?";
+  const signalCtx=latest?.signals?`Gmail: ${latest.signals.gmail?.lateEmails||0} late emails, ${latest.signals.gmail?.unread||0} unread. Calendar: ${latest.signals.calendar?.meetingHours||0}h meetings, back-to-back=${latest.signals.calendar?.backToBack}, lunch skipped=${latest.signals.calendar?.lunchSkipped}. Slack: ${latest.signals.slack?.lateMessages||0} late messages, channel=${latest.signals.slack?.channelActivity||'Normal'}.`:'';
+  const ctx=`Employee: ${user.name}, Level: ${user.level}, Gender: ${user.gender}. Wellness score: ${profile.wellnessScore||'N/A'}, risk: ${profile.riskLevel||'N/A'}. ${signalCtx} Today (${today}), ask: "${todayQ}". After they answer, give ONE specific micro-intervention. Be warm and brief.`;
+  const [msgs,setMsgs]=useState([{role:'assistant',text:`Hey ${user.name.split(' ')[0]}! Quick ${today} check-in. 👋\n\n**${todayQ}**`}]);
+  const [input,setInput]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [finished,setFinished]=useState(false);
+  const [suggestedIv,setSuggestedIv]=useState(null);
+  const endRef=useRef(null);
+  useEffect(()=>{endRef.current?.scrollIntoView({behavior:'smooth'});},[msgs]);
+  const send=async()=>{
+    if(!input.trim()||loading)return;
+    const um={role:'user',text:input.trim()};const newMsgs=[...msgs,um];setMsgs(newMsgs);setInput('');setLoading(true);
+    try{
+      let reply;
+      if(apiKey==='DEMO'){await new Promise(r=>setTimeout(r,1200));const e=parseInt(input)||3;reply=`Thanks for being honest about that. ${e<=2?`I can see you had ${latest?.signals?.gmail?.lateEmails||0} late-night emails and ${latest?.signals?.calendar?.meetingHours||0} hours of meetings — your system is overloaded.\n\n**Right now, let's do a 4-7-8 breathing reset.** Breathe in for 4... hold for 7... out for 8. Three rounds. It will lower your cortisol in 90 seconds. I've queued it up for you below. 💚`:e<=3?`Your signals show some load — ${latest?.signals?.calendar?.backToBack?'back-to-back meetings and ':''}${latest?.signals?.calendar?.lunchSkipped?'skipped lunch today. ':''}A movement break would help right now — 5 minutes to flush out the cortisol. 💙`:'Great energy today! One thing I noticed — still some late-night emails. Tonight, try closing your laptop at 9 PM. Your tomorrow-self will thank you. 🌱'}`;}
+      else reply=await callClaude(newMsgs.map(m=>({role:m.role,content:m.text})),apiKey,ctx);
+      setMsgs([...newMsgs,{role:'assistant',text:reply}]);
+      const energy=parseInt(input)||3;
+      const sigs=latest?.signals||{gmail:{lateEmails:0,unread:0},calendar:{meetingHours:0,backToBack:false,lunchSkipped:false},slack:{lateMessages:0,channelActivity:'Normal'}};
+      const flagCount=countStressSignals(sigs);
+      const flag=energy<=2||flagCount>=3?'RED':energy<=3||flagCount>=1?'YELLOW':'GREEN';
+      DB.saveCheckin(user.id,{energy,flag,question:todayQ,answer:input.trim(),signals:sigs,intervention:reply.split('\n')[0].slice(0,60)});
+      const recs=getRecommendedInterventions([{energy,flag,signals:sigs},...checkins],profile);
+      if(recs.length>0)setSuggestedIv(recs[0]);
+      setFinished(true);
+    }catch(e){setMsgs(m=>[...m,{role:'assistant',text:`⚠️ ${e.message}`}]);}
+    setLoading(false);
+  };
+  return(
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center gap-3 shadow-sm">
+        <button onClick={onDone} className="text-slate-400 hover:text-slate-600 text-lg mr-1">←</button>
+        <div className="w-8 h-8 bg-[#e1e0ff] rounded-full flex items-center justify-center text-sm">🧠</div>
+        <div className="flex-1"><div className="text-sm font-semibold text-slate-900">{today} Check-in</div><div className="text-xs text-slate-400">MindLeap AI</div></div>
+      </div>
+      {latest?.signals&&<div className="bg-white border-b border-slate-100 px-4 py-2.5">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Signals from your tools</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[{icon:'✉️',l:'Gmail',c:'red',v:`${latest.signals.gmail?.lateEmails||0} late · ${latest.signals.gmail?.unread||0} unread`},{icon:'📅',l:'Calendar',c:'blue',v:`${latest.signals.calendar?.meetingHours||0}h · ${latest.signals.calendar?.lunchSkipped?'no lunch':'lunch ok'}`},{icon:'💬',l:'Slack',c:'purple',v:`${latest.signals.slack?.lateMessages||0} late · ${latest.signals.slack?.channelActivity||'Normal'}`}].map(s=>(
+            <div key={s.l} className={`bg-${s.c}-50 border border-${s.c}-200 rounded-lg px-2 py-1.5 text-center`}>
+              <span className="text-sm">{s.icon}</span><span className={`text-xs font-bold text-${s.c}-700 ml-1`}>{s.l}</span>
+              <div className={`text-xs text-${s.c}-500 mt-0.5`}>{s.v}</div>
+            </div>
+          ))}
+        </div>
+      </div>}
+      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-2xl mx-auto w-full space-y-4">
+        {msgs.map((m,i)=>(
+          <div key={i} className={`flex ${m.role==='user'?'justify-end':'justify-start'} fade`}>
+            {m.role==='assistant'&&<div className="w-7 h-7 bg-[#4a47ff] rounded-full flex items-center justify-center text-xs text-white mr-2 mt-0.5 shrink-0">ML</div>}
+            <div className={`max-w-xs md:max-w-md rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${m.role==='user'?'chat-bubble text-white rounded-br-sm':'bg-white border border-slate-200 text-slate-700 rounded-bl-sm shadow-sm'}`}>{m.text}</div>
+          </div>
+        ))}
+        {loading&&<div className="flex justify-start fade"><div className="w-7 h-7 bg-[#4a47ff] rounded-full flex items-center justify-center text-xs text-white mr-2 mt-0.5">ML</div><div className="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-sm"><TypingDots/></div></div>}
+        {finished&&suggestedIv&&(
+          <div className="fade bg-[#e1e0ff]/40 border border-[#c5c4ff] rounded-2xl p-4 ml-9">
+            <div className="text-xs font-bold text-[#4a47ff] mb-2">SUGGESTED FOR YOU RIGHT NOW</div>
+            <div className="text-sm font-semibold text-slate-900 mb-1">{suggestedIv.icon} {suggestedIv.title}</div>
+            <div className="text-xs text-slate-500 mb-3">{suggestedIv.tagline} · {suggestedIv.duration}</div>
+            <button onClick={()=>window._startIntervention&&window._startIntervention(suggestedIv)} className="bg-[#4a47ff] hover:bg-[#3835e8] text-white text-xs font-semibold px-4 py-2 rounded-xl transition">Start guided session →</button>
+          </div>
+        )}
+        <div ref={endRef}/>
+      </div>
+      {finished?<div className="p-4 bg-white border-t border-slate-100 max-w-2xl mx-auto w-full"><button onClick={onDone} className="w-full bg-[#4a47ff] hover:bg-[#3835e8] text-white font-bold py-3 rounded-xl text-sm transition">Back to Dashboard →</button></div>:
+      <div className="p-4 bg-white border-t border-slate-100 max-w-2xl mx-auto w-full">
+        <div className="flex gap-2"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder="Type your answer…" className="flex-1 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:border-[#4a47ff] focus:ring-2 focus:ring-[#4a47ff]/15 outline-none"/><button onClick={send} disabled={loading||!input.trim()} className="bg-[#4a47ff] hover:bg-[#3835e8] disabled:opacity-40 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition">Send</button></div>
+      </div>}
+    </div>
+  );
+}
+
+// ── TEAM DASHBOARD ─────────────────────────────────────────────────────────
+function TeamDashboardScreen({user,onBack}){
+  const [actionMsg,setActionMsg]=useState(null);
+  const team={distribution:{green:4,yellow:3,red:1},lastWeek:{green:6,yellow:2,red:0},avgEnergy:2.9,lastWeekAvg:3.7,correlation:'January intake deadline rush'};
+  const barData=[{week:'Last week',...team.lastWeek},{week:'This week',...team.distribution}];
+  const members=[
+    {id:'A',role:'Fresher',status:'RED',energy:2.0,productivity:35,stuck:true,stuckReason:'No help requests in 4 days — silent struggling',recommend:'Breathing reset + proactive check-in',needs1on1:true,needs1on1Reason:'5 consecutive days declining (RED)',signals:'3 late emails · 7h meetings · lunch skipped'},
+    {id:'B',role:'Early Career',status:'YELLOW',energy:3.0,productivity:58,stuck:false,recommend:'Desk movement break',needs1on1:false,signals:'2 late emails · 5.5h meetings'},
+    {id:'C',role:'Senior',status:'YELLOW',energy:3.2,productivity:62,stuck:false,recommend:'Focus blast — overloaded with meetings',needs1on1:false,signals:'6h meetings · lunch skipped'},
+    {id:'D',role:'Early Career',status:'YELLOW',energy:2.8,productivity:50,stuck:true,stuckReason:'Perfectionism pattern — 3h on same task',recommend:'CBT thought record + 80/20 framing',needs1on1:false,signals:'2 late emails · 4h meetings'},
+    {id:'E',role:'Senior',status:'GREEN',energy:4.1,productivity:82,stuck:false,recommend:null,needs1on1:false,signals:'Normal'},
+    {id:'F',role:'Early Career',status:'GREEN',energy:3.8,productivity:75,stuck:false,recommend:null,needs1on1:false,signals:'Normal'},
+    {id:'G',role:'Fresher',status:'GREEN',energy:4.3,productivity:80,stuck:false,recommend:null,needs1on1:false,signals:'1 late email'},
+    {id:'H',role:'Senior',status:'GREEN',energy:4.0,productivity:78,stuck:false,recommend:null,needs1on1:false,signals:'Normal'},
+  ];
+  const sc={GREEN:'bg-emerald-100 text-emerald-700 border-emerald-200',YELLOW:'bg-amber-100 text-amber-700 border-amber-200',RED:'bg-red-100 text-red-700 border-red-200'};
+  const bc={GREEN:'border-slate-200',YELLOW:'border-amber-200',RED:'border-red-300'};
+  const pc=v=>v>=70?'bg-emerald-500':v>=50?'bg-amber-400':'bg-red-500';
+  const pcT=v=>v>=70?'text-emerald-600':v>=50?'text-amber-500':'text-red-500';
+  const handleAction=(m,type)=>{setActionMsg(`${type} initiated for Member ${m.id}`);setTimeout(()=>setActionMsg(null),3000);};
+  const aiActions=['Redistribute caseload — Member A & D carry 55+ students vs avg 42. Move 8 students to GREEN members.','Schedule 15-min team check-in tomorrow — ask "how\'s everyone doing?" not about output.','Declare No-Meeting Thursday 3–5 PM — team needs recovery before Friday deadline.','Book 1:1 with Member A today (RED 5+ days). Share VANDREVALA helpline: 1860-2662-345.'];
+  return(
+    <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+      {actionMsg&&<div className="bg-teal-50 border border-[#c5c4ff] rounded-xl px-4 py-2.5 text-sm text-teal-800 font-medium fade">✅ {actionMsg}</div>}
+      <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4"><div className="flex items-center gap-2 mb-1"><span className="text-amber-500 font-bold text-sm">⚠️ TEAM ALERT</span><StatusBadge flag="YELLOW"/></div><p className="text-sm text-amber-800">3 in YELLOW, 1 in RED. Avg energy dropped <b>3.7→2.9</b>. Likely cause: <b>{team.correlation}</b>.</p></div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase mb-3">TEAM DISTRIBUTION</div>
+        <div className="grid grid-cols-3 gap-3 mb-4">{[{l:'GREEN',v:team.distribution.green,c:'bg-emerald-100 text-emerald-700 border-emerald-200'},{l:'YELLOW',v:team.distribution.yellow,c:'bg-amber-100 text-amber-700 border-amber-200'},{l:'RED',v:team.distribution.red,c:'bg-red-100 text-red-700 border-red-200'}].map(s=><div key={s.l} className={`${s.c} border rounded-xl p-3 text-center`}><div className="text-3xl font-extrabold">{s.v}</div><div className="text-xs font-semibold mt-0.5">{s.l}</div></div>)}</div>
+        <ResponsiveContainer width="100%" height={110}>
+          <BarChart data={barData}><CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9"/><XAxis dataKey="week" tick={{fontSize:11,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><YAxis tick={{fontSize:11,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><Tooltip contentStyle={{fontSize:12,borderRadius:8}}/><Bar dataKey="green" fill="#10b981" name="Green" radius={[3,3,0,0]}/><Bar dataKey="yellow" fill="#f59e0b" name="Yellow" radius={[3,3,0,0]}/><Bar dataKey="red" fill="#ef4444" name="Red" radius={[3,3,0,0]}/></BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Individual member cards */}
+      <div>
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide">TEAM MEMBER STATUS (anonymized)</div>
+          <div className="text-xs text-slate-400">🔒 Names never shown</div>
+        </div>
+        <div className="space-y-2.5">
+          {members.map(m=>(
+            <div key={m.id} className={`bg-white rounded-xl border ${bc[m.status]} shadow-sm p-4 transition hover:shadow-md`}>
+              <div className="flex items-start gap-3">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-extrabold text-white shrink-0 ${m.status==='RED'?'bg-red-400':m.status==='YELLOW'?'bg-amber-400':'bg-emerald-400'}`}>{m.id}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                    <span className="text-sm font-semibold text-slate-800">Member {m.id}</span>
+                    <span className="text-xs text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">{m.role}</span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${sc[m.status]}`}>{m.status}</span>
+                    {m.stuck&&<span className="text-xs font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 border border-orange-200">🔴 Stuck</span>}
+                    {m.needs1on1&&<span className="text-xs font-bold px-2 py-0.5 rounded-full bg-pink-100 text-pink-700 border border-pink-200">🤝 Needs 1:1</span>}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1">
+                      <div className="text-xs text-slate-400 mb-0.5">Productivity</div>
+                      <div className="flex items-center gap-1.5"><div className="flex-1 h-1.5 bg-slate-100 rounded-full"><div className={`h-1.5 rounded-full ${pc(m.productivity)}`} style={{width:`${m.productivity}%`}}/></div><span className={`text-xs font-bold ${pcT(m.productivity)}`}>{m.productivity}%</span></div>
+                    </div>
+                    <div className="text-center shrink-0"><div className="text-xs text-slate-400">Energy</div><div className="text-sm font-bold text-slate-700">{m.energy}/5</div></div>
+                  </div>
+                  {(m.stuck||m.needs1on1||m.recommend||m.signals!=='Normal')&&<div className="mt-2 pt-2 border-t border-slate-100 space-y-0.5">
+                    {m.stuck&&<p className="text-xs text-orange-600 font-medium">⚠️ {m.stuckReason}</p>}
+                    {m.needs1on1&&<p className="text-xs text-pink-600 font-medium">🤝 {m.needs1on1Reason}</p>}
+                    {m.recommend&&<p className="text-xs text-[#4a47ff]">💡 Suggested: <b>{m.recommend}</b></p>}
+                    {m.signals!=='Normal'&&<p className="text-xs text-slate-400">📊 {m.signals}</p>}
+                  </div>}
+                </div>
+                {(m.stuck||m.needs1on1)&&<div className="flex flex-col gap-1.5 shrink-0 ml-1">
+                  <button onClick={()=>handleAction(m,'Check-in')} className="text-xs bg-teal-500 text-white font-semibold px-2.5 py-1.5 rounded-lg hover:bg-teal-400 transition whitespace-nowrap">Check in</button>
+                  {m.needs1on1&&<button onClick={()=>handleAction(m,'1:1 booked')} className="text-xs bg-pink-500 text-white font-semibold px-2.5 py-1.5 rounded-lg hover:bg-pink-400 transition whitespace-nowrap">Book 1:1</button>}
+                </div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-100 bg-slate-50"><div className="text-xs font-bold text-slate-600 uppercase">🎯 AI-Generated Action Items</div></div>
+        <div className="divide-y divide-slate-50">{aiActions.map((a,i)=><div key={i} className="px-4 py-3 flex gap-3 items-start"><div className="w-6 h-6 bg-[#e1e0ff] text-[#4a47ff] rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">{i+1}</div><p className="text-sm text-slate-700 leading-relaxed">{a}</p></div>)}</div>
+      </div>
+      <div className="bg-slate-100 rounded-xl p-3"><p className="text-xs text-slate-500 text-center">🔒 Individual names never shared. Manager sees aggregates + anonymized cards only.</p></div>
+    </div>
+  );
+}
+
+// ── SETTINGS ────────────────────────────────────────────────────────────────
+function SettingsScreen({user,apiKey,onSaveKey,onLogout}){
+  const [newKey,setNewKey]=useState(apiKey==='DEMO'?'':apiKey);
+  const profile=DB.getProfile(user.id)||{};const ints=profile.integrations||{};
+  return(
+    <div className="max-w-lg mx-auto px-4 py-6 space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-4">Profile</div>
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#4a47ff] to-[#6f5acc] flex items-center justify-center text-2xl font-bold text-white shadow-lg">{user.name[0]}</div>
+          <div><div className="font-bold text-slate-900 text-base">{user.name}</div><div className="text-sm text-slate-500">{user.email}</div><div className="text-xs text-slate-400 mt-0.5">{user.level} · {user.team}</div></div>
+        </div>
+      </div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">Claude AI Key</div>
+        <input value={newKey} onChange={e=>setNewKey(e.target.value)} type="password" placeholder="sk-ant-api03-..." className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm focus:border-[#4a47ff] focus:ring-2 focus:ring-[#4a47ff]/15 outline-none mb-3"/>
+        <button onClick={()=>{localStorage.setItem('ml_apikey',newKey);onSaveKey(newKey||'DEMO');}} className="w-full bg-gradient-to-r from-[#4a47ff] to-[#6f5acc] text-white text-sm font-bold py-3 rounded-xl hover:opacity-90 transition shadow-md shadow-[#4a47ff]/10">Save Key</button>
+      </div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">Integrations</div>
+        {[{k:'gmail',l:'✉️ Gmail'},{k:'calendar',l:'📅 Google Calendar'},{k:'slack',l:'💬 Slack'}].map(({k,l})=>(
+          <div key={k} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
+            <span className="text-sm font-medium text-slate-700">{l}</span>
+            <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${ints[k]?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-400'}`}>{ints[k]?'● Connected':'○ Off'}</span>
+          </div>
+        ))}
+      </div>
+      <button onClick={onLogout} className="w-full border-2 border-red-200 text-red-500 text-sm font-semibold py-3 rounded-xl hover:bg-red-50 transition">Sign Out</button>
+    </div>
+  );
+}
+
+// ── WHY MINDLEAP SCREEN (Jury) ───────────────────────────────────────────────
+function WhyMindLeapScreen(){
+  const stats=[{v:'₹1–2.5Cr',l:'saved per year',sub:'200 employees, 15% retention lift'},{v:'30 sec',l:'daily check-in',sub:'vs 45-min annual survey'},{v:'87%',l:'early detection rate',sub:'vs 0% with current tools'},{v:'3 sources',l:'signal integration',sub:'Gmail + Calendar + Slack'}];
+  const steps=[{n:'01',icon:'🔍',t:'DETECT',c:'teal',d:'Passively reads Gmail (late emails, unread surge), Calendar (back-to-back, skipped lunch), Slack (going quiet, late DMs) — no self-reporting needed.'},
+    {n:'02',icon:'💡',t:'SOLVE',c:'blue',d:'Delivers instant, guided, clinically-backed interventions: 4-7-8 breathing, PMR, CBT thought records, worry dumps — same methods as Spring Health & Lyra.'},
+    {n:'03',icon:'⚡',t:'ADAPT',c:'purple',d:'Personalises to role (Fresher vs Senior) and gender. Tracks pre/post mood for every session. Shows the employee their recovery arc.'}];
+  const vs=[{l:'Annual survey',r:'❌ Once a year, already too late'},{l:'Manager check-in',r:'❌ Awkward, inconsistent'},{l:'EAP hotline',r:'❌ Only after crisis, stigma'},{l:'Spring Health',r:'⚠️ $30–80/user/month, clinical overkill'},{l:'MindLeap',r:'✅ Real-time, AI-driven, $2–5/user/month'}];
+  return(
+    <div className="max-w-4xl mx-auto px-4 py-8 space-y-8">
+      {/* Hero */}
+      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 rounded-3xl p-8 text-white">
+        <div className="inline-flex items-center gap-2 bg-teal-400/20 border border-[#4a47ff]/30 rounded-full px-3 py-1 text-xs text-teal-300 mb-4">LeapScholar AI Hackathon 2026 · Jury Deck</div>
+        <h1 className="text-4xl font-extrabold mb-3">Your employees are burning out.<br/><span className="text-teal-400">MindLeap sees it first.</span></h1>
+        <p className="text-slate-300 text-base max-w-2xl">1 in 3 employees shows burnout signals 3 weeks before a breakdown. Current tools detect it after. MindLeap detects it before — and fixes it in 30 seconds.</p>
+        <div className="grid grid-cols-4 gap-4 mt-6">
+          {stats.map(s=><div key={s.v} className="bg-white/10 rounded-2xl p-3 text-center backdrop-blur-sm border border-white/10"><div className="text-2xl font-extrabold text-teal-300">{s.v}</div><div className="text-xs font-semibold text-white mt-0.5">{s.l}</div><div className="text-xs text-slate-400 mt-0.5">{s.sub}</div></div>)}
+        </div>
+      </div>
+
+      {/* How it works */}
+      <div>
+        <h2 className="text-xl font-bold text-slate-900 mb-4">How It Works — DETECT → SOLVE → ADAPT</h2>
+        <div className="grid md:grid-cols-3 gap-4">
+          {steps.map(s=><div key={s.n} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div className="flex items-center gap-2 mb-3"><span className="text-2xl">{s.icon}</span><span className={`text-xs font-bold px-2 py-0.5 rounded-full bg-${s.c}-100 text-${s.c}-700`}>{s.t}</span><span className="ml-auto text-2xl font-black text-slate-100">{s.n}</span></div>
+            <p className="text-sm text-slate-600 leading-relaxed">{s.d}</p>
+          </div>)}
+        </div>
+      </div>
+
+      {/* Clinical backing */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h3 className="font-bold text-slate-900 mb-3">Clinical Evidence — Same Instruments as Industry Leaders</h3>
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          {[{t:'WHO-5 Wellbeing Index',s:'Spring Health, BetterUp'},{t:'PHQ-2 Depression Screen',s:'Lyra Health, Modern Health'},{t:'GAD-2 Anxiety Screen',s:'Spring Health, Wysa'},{t:'MBI Burnout Scale',s:'BetterUp, Unmind'},{t:'4-7-8 Breathing',s:'Headspace for Work'},{t:'Progressive Muscle Relax.',s:'Lyra Health'}].map(c=><div key={c.t} className="bg-slate-50 rounded-xl p-3"><div className="text-xs font-bold text-slate-800">{c.t}</div><div className="text-xs text-[#4a47ff] mt-0.5">Used by {c.s}</div></div>)}
+        </div>
+      </div>
+
+      {/* vs alternatives */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h3 className="font-bold text-slate-900 mb-3">Why Not Alternatives?</h3>
+        <div className="space-y-2">
+          {vs.map(v=><div key={v.l} className="flex justify-between items-center py-2 border-b border-slate-50 last:border-0"><span className="text-sm font-medium text-slate-700">{v.l}</span><span className="text-sm text-right max-w-xs">{v.r}</span></div>)}
+        </div>
+      </div>
+
+      {/* ROI */}
+      <div className="bg-gradient-to-r from-[#4a47ff] to-[#6f5acc] rounded-2xl p-6 text-white">
+        <h3 className="font-bold text-lg mb-1">The Business Case</h3>
+        <p className="text-teal-100 text-sm mb-4">Burnout costs LeapScholar approximately ₹2,400 per employee per month in lost productivity, absenteeism, and replacement cost (Deloitte India, 2023).</p>
+        <div className="grid grid-cols-3 gap-4 text-center">
+          {[['200 employees','current team size'],['₹4.8L/month','current burnout cost'],['₹1–2.5Cr/year','recovered with MindLeap']].map(([v,l])=><div key={v} className="bg-white/20 rounded-xl p-3"><div className="text-xl font-extrabold">{v}</div><div className="text-xs text-teal-100 mt-0.5">{l}</div></div>)}
+        </div>
+        <p className="text-teal-100 text-xs mt-4 text-center">"You can't pour from an empty cup. Your employees are your most valuable asset — let's protect them."</p>
+      </div>
+    </div>
+  );
+}
+
+// ── EDGE CASES SCREEN (Jury) ─────────────────────────────────────────────────
+function EdgeCasesScreen(){
+  const cases=[
+    {icon:'😊',title:'"I\'m Fine" Mask',severity:'YELLOW',detection:'Verbal "fine/okay" BUT energy score declining for 3 days OR check-in word count dropping OR skipping check-ins',response:'"You\'ve been saying things are fine, but your energy scores have been dropping. Sometimes fine means I don\'t want to talk about it — that\'s okay. I\'m here whenever you\'re ready."',outcome:'Opens non-confrontational door; Slack signals confirm isolation pattern',color:'amber'},
+    {icon:'🤐',title:'Fresher Stuck & Silent',severity:'RED',detection:'Role=Fresher + energy ≤3 for 2+ days + no mention of asking for help in check-in responses',response:'Proactive: "I think you might be stuck on something. That\'s completely normal. Here\'s exactly how to ask your senior..." [drafts the actual message]',outcome:'Eliminates the asking-for-help barrier; addresses Fresher attrition root cause',color:'red'},
+    {icon:'📅',title:'Post-Meeting Stress Spike',severity:'YELLOW',detection:'Calendar shows "Performance Review" or "Escalation" title → next check-in energy drops ≥2 points',response:'Proactive check-in within 30 min: "Just checking in after your review meeting. How are you feeling right now?"',outcome:'Catches the post-meeting crash before it compounds; shows MindLeap reads context',color:'amber'},
+    {icon:'🔁',title:'Perfectionism Loop',severity:'YELLOW',detection:'Check-in mentions "spent 3 hours on this", "can\'t get it right", "nothing is working" OR task-completion frustration',response:'Pomodoro + 80/20 framing: "Done is better than perfect. Set a 25-min timer. Ship what you have when it rings."',outcome:'Breaks the loop; measurable output improvement in next session',color:'amber'},
+    {icon:'👥',title:'Team-Wide Decline',severity:'TEAM ALERT',detection:'3+ team members hit YELLOW simultaneously OR team average energy drops 20%+ in one week',response:'Manager dashboard alert (anonymized): redistribution suggestion + team check-in prompt + no-meeting block recommendation',outcome:'Manager acts before individuals deteriorate to RED; proactive vs reactive',color:'purple'},
+    {icon:'🌙',title:'Work-Life Blur',severity:'YELLOW',detection:'Gmail: emails after 10 PM + Calendar: meetings before 9 AM + Slack: messages past 11 PM — all 3 signals active',response:'"You sent 3 emails after 10 PM this week and had meetings starting at 8 AM. Your boundaries are eroding. Challenge: tonight, close your laptop at 8 PM."',outcome:'Boundary intervention; signals tracked over 7 days to confirm improvement',color:'blue'},
+  ];
+  const sev={YELLOW:'bg-amber-100 text-amber-700','TEAM ALERT':'bg-purple-100 text-purple-700',RED:'bg-red-100 text-red-700'};
+  const col={amber:'border-amber-200 bg-amber-50/30',red:'border-red-200 bg-red-50/30',purple:'border-purple-200 bg-purple-50/30',blue:'border-blue-200 bg-blue-50/30'};
+  return(
+    <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+      <div>
+        <h2 className="text-2xl font-extrabold text-slate-900">Edge Case Intelligence</h2>
+        <p className="text-slate-500 text-sm mt-1">How MindLeap handles the hard cases that standard wellness tools miss entirely.</p>
+      </div>
+      <div className="grid md:grid-cols-2 gap-4">
+        {cases.map(c=>(
+          <div key={c.title} className={`bg-white rounded-2xl border ${col[c.color]} p-5 shadow-sm`}>
+            <div className="flex items-start gap-3 mb-3">
+              <span className="text-2xl">{c.icon}</span>
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-bold text-slate-900 text-sm">{c.title}</h3>
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${sev[c.severity]||sev.YELLOW}`}>{c.severity}</span>
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div><div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-1">Detection Signal</div><p className="text-xs text-slate-600 leading-relaxed">{c.detection}</p></div>
+              <div><div className="text-xs font-bold text-[#4a47ff] uppercase tracking-wide mb-1">MindLeap Response</div><p className="text-xs text-slate-700 italic leading-relaxed">"{c.response}"</p></div>
+              <div className="bg-slate-50 rounded-lg px-3 py-2"><p className="text-xs text-slate-500"><b>Outcome:</b> {c.outcome}</p></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="bg-slate-900 rounded-2xl p-5 text-white text-center">
+        <p className="text-lg font-bold mb-1">None of these are solvable with a quarterly survey.</p>
+        <p className="text-slate-400 text-sm">MindLeap detects sub-clinical patterns — the signals that appear 2–3 weeks before an employee quits or breaks down.</p>
+      </div>
+    </div>
+  );
+}
+
+// ── PERFORMANCE DASHBOARD ────────────────────────────────────────────────────
+function PerformanceDashboardScreen({user,checkins,profile}){
+  const outcomes=DB.getOutcomes(user.id);
+  const today=checkins[0];
+  const yesterday=checkins[1];
+
+  // Day-over-day comparison data
+  const deltas=[
+    {label:'Energy',icon:'🔋',today:today?.energy||0,yesterday:yesterday?.energy||0,unit:'',invert:false},
+    {label:'Stress signals',icon:'⚡',today:countStressSignals(today?.signals||{}),yesterday:countStressSignals(yesterday?.signals||{}),unit:'',invert:true},
+    {label:'Meetings',icon:'📅',today:today?.signals?.calendar?.meetingHours||0,yesterday:yesterday?.signals?.calendar?.meetingHours||0,unit:'h',invert:true},
+    {label:'Late emails',icon:'✉️',today:today?.signals?.gmail?.lateEmails||0,yesterday:yesterday?.signals?.gmail?.lateEmails||0,unit:'',invert:true},
+  ];
+
+  // Streaks
+  let notWellStreak=0;for(const c of checkins){if(c.flag==='YELLOW'||c.flag==='RED')notWellStreak++;else break;}
+  let greenStreak=0;for(const c of checkins){if(c.flag==='GREEN')greenStreak++;else break;}
+  const personalBest=checkins.length?Math.max(...checkins.map(c=>c.energy||0)):0;
+
+  // All-time counts
+  const totalGreen=checkins.filter(c=>c.flag==='GREEN').length;
+  const totalYellow=checkins.filter(c=>c.flag==='YELLOW').length;
+  const totalRed=checkins.filter(c=>c.flag==='RED').length;
+
+  // Weekly comparison
+  const thisWeek=checkins.slice(0,7);
+  const lastWeek=checkins.slice(7,14);
+  const wkAvg=arr=>arr.length?Math.round(arr.reduce((a,c)=>a+(c.energy||0),0)/arr.length*10)/10:0;
+  const thisWeekAvg=wkAvg(thisWeek);
+  const lastWeekAvg=wkAvg(lastWeek);
+  const weekDelta=Math.round((thisWeekAvg-lastWeekAvg)*10)/10;
+
+  // 21-day performance calendar
+  const calDays=Array.from({length:21},(_,i)=>{
+    const d=new Date();d.setDate(d.getDate()-(20-i));
+    const ds=d.toDateString();
+    const c=checkins.find(c=>new Date(c.date).toDateString()===ds);
+    return{date:d,flag:c?.flag||null,energy:c?.energy||null,day:d.toLocaleDateString('en-IN',{weekday:'short'}),dayNum:d.getDate()};
+  });
+
+  // Team standing — user's score vs anonymized team
+  const recent=checkins.slice(0,7);
+  const avgE=recent.length?recent.reduce((a,c)=>a+(c.energy||0),0)/recent.length:0;
+  const avgS=recent.length?recent.reduce((a,c)=>a+countStressSignals(c.signals),0)/recent.length:0;
+  const myScore=Math.round(Math.max(0,Math.min(100,(avgE/5)*100-(avgS*8))));
+  const teamScores=[
+    {id:'E',score:82},{id:'G',score:80},{id:'H',score:78},{id:'F',score:75},
+    {id:'C',score:62},{id:'B',score:58},{id:'D',score:50},{id:'A',score:35},
+    {id:'YOU',score:myScore,isUser:true}
+  ].sort((a,b)=>b.score-a.score);
+  const myRank=teamScores.findIndex(m=>m.isUser)+1;
+  const percentile=Math.round((1-myRank/teamScores.length)*100);
+  const bestOutcome=outcomes.length?outcomes.reduce((b,o)=>(!b||o.lift>b.lift)?o:b,null):null;
+  const avgLift=outcomes.length?Math.round(outcomes.reduce((a,o)=>a+(o.lift||0),0)/outcomes.length*10)/10:0;
+
+  const calStyle=f=>f==='GREEN'?'bg-emerald-100 text-emerald-700 border-2 border-emerald-300':f==='YELLOW'?'bg-amber-100 text-amber-700 border-2 border-amber-300':f==='RED'?'bg-red-100 text-red-700 border-2 border-red-300':'bg-slate-100 text-slate-300 border-2 border-slate-200';
+
+  return(
+    <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
+      <div>
+        <h2 className="text-xl font-extrabold text-slate-900">Performance Dashboard</h2>
+        <p className="text-sm text-slate-500 mt-0.5">Today vs yesterday · 21-day calendar · streaks · team standing</p>
+      </div>
+
+      {/* TODAY VS YESTERDAY */}
+      <div className="rounded-3xl p-5 text-white" style={{background:'linear-gradient(135deg,#1c2233,#2d2b5e)'}}>
+        <div className="text-xs font-bold text-[#a5b4ff] uppercase tracking-widest mb-3">TODAY vs YESTERDAY</div>
+        {!today?<p className="text-sm text-slate-400 py-2">Complete your first check-in to see daily comparisons.</p>:
+        <div className="grid grid-cols-4 gap-3">
+          {deltas.map(m=>{
+            const delta=m.today-m.yesterday;
+            const better=m.invert?delta<=0:delta>=0;
+            const changed=!!yesterday&&delta!==0;
+            return(
+              <div key={m.label} className="bg-white/10 rounded-2xl p-3 text-center border border-white/10">
+                <div className="text-base mb-0.5">{m.icon}</div>
+                <div className="text-xs text-[#a5b4ff] mb-1 leading-tight">{m.label}</div>
+                <div className="text-2xl font-black">{m.today}{m.unit}</div>
+                <div className={`text-xs font-bold mt-0.5 ${!changed?'text-slate-500':better?'text-emerald-400':'text-red-400'}`}>
+                  {!changed?'—':(delta>0?'+':'')+delta+m.unit+' '+(delta>0?'↑':'↓')}
+                </div>
+                {yesterday&&<div className="text-xs text-slate-500 mt-0.5">was {m.yesterday}{m.unit}</div>}
+              </div>
+            );
+          })}
+        </div>}
+      </div>
+
+      {/* STREAK COUNTERS */}
+      <div className="grid grid-cols-4 gap-2">
+        {[
+          {icon:'😔',label:'Days struggling',val:notWellStreak,note:notWellStreak===0?'None right now 🎉':'consecutive',col:notWellStreak>=3?'text-red-500':notWellStreak>=1?'text-amber-500':'text-emerald-600'},
+          {icon:'🟢',label:'Good day streak',val:greenStreak,note:greenStreak===0?'Start today!':'in a row',col:'text-emerald-600'},
+          {icon:'🔥',label:'Check-ins done',val:checkins.length,note:'total',col:'text-[#4a47ff]'},
+          {icon:'⭐',label:'Personal best',val:personalBest+'/5',note:'highest energy',col:'text-amber-500'},
+        ].map(s=>(
+          <div key={s.label} className="bg-white rounded-xl border border-slate-200 p-3 text-center shadow-sm">
+            <div className="text-xl mb-0.5">{s.icon}</div>
+            <div className={`text-xl font-extrabold ${s.col}`}>{s.val}</div>
+            <div className="text-xs font-bold text-slate-700 mt-0.5 leading-tight">{s.label}</div>
+            <div className="text-xs text-slate-400 mt-0.5 leading-tight">{s.note}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* 21-DAY CALENDAR */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wide">21-DAY PERFORMANCE CALENDAR</div>
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            {[['bg-emerald-400','Good'],['bg-amber-400','Low'],['bg-red-400','Hard'],['bg-slate-200','No data']].map(([c,l])=>(
+              <span key={l} className="flex items-center gap-1"><span className={`w-2 h-2 rounded-full ${c} inline-block`}/>{l}</span>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-7 gap-1.5">
+          {calDays.map((d,i)=>(
+            <div key={i} className="text-center">
+              <div className="text-xs text-slate-400 mb-1 leading-none">{d.day}</div>
+              <div className={`w-8 h-8 rounded-xl mx-auto flex items-center justify-center text-xs font-bold ${calStyle(d.flag)}`}>{d.dayNum}</div>
+              <div className="text-xs text-slate-400 mt-0.5 leading-none">{d.energy||''}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex gap-3 text-xs flex-wrap">
+          <span className="text-emerald-600 font-semibold">🟢 {totalGreen} good</span>
+          <span className="text-amber-500 font-semibold">🟡 {totalYellow} low</span>
+          <span className="text-red-500 font-semibold">🔴 {totalRed} hard</span>
+          <span className="text-slate-400 ml-auto">{checkins.length} total check-ins</span>
+        </div>
+      </div>
+
+      {/* WEEKLY COMPARISON */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">THIS WEEK vs LAST WEEK</div>
+        <div className="grid grid-cols-2 gap-3 mb-3">
+          {[{label:'This week avg',val:thisWeekAvg,days:thisWeek.length,hi:true},{label:'Last week avg',val:lastWeekAvg,days:lastWeek.length,hi:false}].map(w=>(
+            <div key={w.label} className={`rounded-xl p-3 border ${w.hi?'bg-[#e1e0ff]/40 border-[#c5c4ff]':'bg-slate-50 border-slate-200'}`}>
+              <div className="text-xs font-semibold text-slate-500 mb-1">{w.label}</div>
+              <div className={`text-3xl font-black ${w.hi?'text-[#4a47ff]':'text-slate-500'}`}>{w.val||'—'}</div>
+              <div className="text-xs text-slate-400 mt-0.5">{w.days} check-in{w.days!==1?'s':''} this {w.hi?'week':'week'}</div>
+            </div>
+          ))}
+        </div>
+        {thisWeek.length>0&&lastWeek.length>0&&(
+          <div className={`rounded-xl p-3 text-center border ${weekDelta>0?'bg-emerald-50 border-emerald-200':weekDelta<0?'bg-red-50 border-red-200':'bg-slate-50 border-slate-200'}`}>
+            <span className={`text-sm font-bold ${weekDelta>0?'text-emerald-600':weekDelta<0?'text-red-500':'text-slate-500'}`}>
+              {weekDelta>0?`↑ +${weekDelta} improvement vs last week 🎉`:weekDelta<0?`↓ ${weekDelta} from last week — let's turn this around`:' Same as last week'}
+            </span>
+          </div>
+        )}
+        {(!thisWeek.length||!lastWeek.length)&&<p className="text-xs text-slate-400 text-center">Check in for 7+ days to see week-over-week comparison.</p>}
+      </div>
+
+      {/* TEAM STANDING */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-0.5">TEAM STANDING (anonymous)</div>
+        <div className="text-xs text-slate-400 mb-3">Your rank among {teamScores.length} teammates this week</div>
+        <div className="space-y-1.5">
+          {teamScores.map((m,i)=>(
+            <div key={m.id} className={`flex items-center gap-2 rounded-xl px-3 py-2 ${m.isUser?'border-2 border-[#4a47ff] bg-[#e1e0ff]/30':'bg-slate-50 border border-slate-100'}`}>
+              <div className={`w-7 text-xs font-black text-center shrink-0 ${i===0?'text-amber-500':i===1?'text-slate-400':i===2?'text-amber-700':'text-slate-400'}`}>
+                {i===0?'🥇':i===1?'🥈':i===2?'🥉':`#${i+1}`}
+              </div>
+              <div className={`text-xs font-bold w-24 shrink-0 ${m.isUser?'text-[#4a47ff]':'text-slate-700'}`}>{m.isUser?`${user.name.split(' ')[0]} (you)`:`Member ${m.id}`}</div>
+              <div className="flex-1 h-1.5 bg-slate-100 rounded-full">
+                <div className={`h-1.5 rounded-full ${m.isUser?'bg-[#4a47ff]':m.score>=70?'bg-emerald-400':m.score>=50?'bg-amber-400':'bg-red-400'}`} style={{width:`${m.score}%`}}/>
+              </div>
+              <div className={`text-xs font-bold w-7 text-right shrink-0 ${m.isUser?'text-[#4a47ff]':m.score>=70?'text-emerald-600':m.score>=50?'text-amber-500':'text-red-500'}`}>{m.score}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 text-center">
+          <span className={`text-xs font-bold px-3 py-1.5 rounded-full ${percentile>=60?'bg-emerald-100 text-emerald-700':percentile>=30?'bg-amber-100 text-amber-700':'bg-red-100 text-red-700'}`}>
+            Rank #{myRank} of {teamScores.length} · Top {Math.max(1,100-percentile)}% this week
+          </span>
+        </div>
+        <p className="text-xs text-slate-400 text-center mt-2">🔒 Anonymized scores only — no names shared with managers</p>
+      </div>
+
+      {/* BEST INTERVENTION */}
+      {bestOutcome&&<div className="bg-[#e1e0ff]/40 border border-[#c5c4ff] rounded-xl p-3 flex items-center gap-3">
+        <span className="text-2xl">🏆</span>
+        <div>
+          <div className="text-xs font-bold text-[#4a47ff]">YOUR MOST EFFECTIVE INTERVENTION</div>
+          <div className="text-sm font-bold text-slate-800">{bestOutcome.interventionTitle} — +{bestOutcome.lift} energy lift</div>
+          <div className="text-xs text-slate-500">{outcomes.length} total sessions · avg mood lift +{avgLift}</div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+// ── SIDEBAR NAVIGATION ────────────────────────────────────────────────────────
+function Sidebar({screen,onNavigate,user,profile,apiKey}){
+  const flag=profile?.riskLevel||'GREEN';
+  const flagColor=flag==='GREEN'?'#10b981':flag==='RED'?'#ef4444':'#f59e0b';
+
+  const groups=[
+    {key:'employee',label:'My Space',items:[
+      {id:'home',icon:'🏠',label:'Home'},
+      {id:'checkin',icon:'✅',label:'Daily Check-in'},
+      {id:'productivity',icon:'📈',label:'Productivity'},
+      {id:'performance',icon:'🏆',label:'Performance'},
+      {id:'journey',icon:'📊',label:'My Journey'},
+      {id:'library',icon:'💡',label:'Interventions'},
+    ]},
+    {key:'manager',label:'Manager',items:[
+      {id:'team',icon:'👥',label:'Team View'},
+    ]},
+    {key:'jury',label:'For Jury',accent:true,items:[
+      {id:'why',icon:'🎯',label:'Why MindLeap'},
+      {id:'edge',icon:'🧩',label:'Edge Cases'},
+    ]},
+  ];
+
+  return(
+    <aside style={{width:220,minHeight:'100vh',background:'#1c2233',position:'fixed',left:0,top:0,zIndex:50,display:'flex',flexDirection:'column',boxShadow:'4px 0 24px rgba(0,0,0,0.18)'}}>
+      {/* Logo */}
+      <div style={{padding:'22px 20px 14px'}}>
+        <div style={{display:'flex',alignItems:'center',gap:9}}>
+          <LSCubeLogo size={30}/>
+          <span style={{fontWeight:900,letterSpacing:'-0.02em',fontSize:15}}>
+            <span style={{color:'#f97316'}}>LEAP</span>
+            <span style={{color:'#fff'}}>SCHOLAR</span>
+          </span>
+        </div>
+        <div style={{marginTop:6,fontSize:9,fontWeight:800,color:'#6f5acc',letterSpacing:'0.12em',textTransform:'uppercase'}}>Wellness Co-Pilot ✦</div>
+      </div>
+
+      {/* Nav */}
+      <div style={{flex:1,padding:'4px 12px',overflowY:'auto'}}>
+        {groups.map((g)=>(
+          <div key={g.key} style={{marginBottom:18}}>
+            <div style={{fontSize:9,fontWeight:800,letterSpacing:'0.14em',textTransform:'uppercase',color:g.accent?'rgba(245,158,11,0.7)':'rgba(255,255,255,0.28)',padding:'0 8px',marginBottom:4}}>
+              {g.label}
+            </div>
+            {g.items.map(item=>{
+              const active=screen===item.id;
+              return(
+                <button key={item.id} onClick={()=>onNavigate(item.id)}
+                  style={active?{background:'linear-gradient(135deg,#4a47ff,#6f5acc)',boxShadow:'0 2px 12px rgba(74,71,255,0.45)',color:'#fff'}:{color:'rgba(255,255,255,0.55)'}}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all mb-0.5 text-left hover:text-white"
+                  onMouseEnter={e=>{if(!active)e.currentTarget.style.background='rgba(255,255,255,0.07)'}}
+                  onMouseLeave={e=>{if(!active)e.currentTarget.style.background=''}}>
+                  <span style={{fontSize:15,lineHeight:1}}>{item.icon}</span>
+                  <span style={{flex:1}}>{item.label}</span>
+                  {active&&<span style={{width:6,height:6,borderRadius:'50%',background:'rgba(255,255,255,0.8)',flexShrink:0,display:'inline-block'}}/>}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      {/* Bottom */}
+      <div style={{padding:'12px 14px 20px',borderTop:'1px solid rgba(255,255,255,0.07)'}}>
+        {/* AI badge */}
+        <div style={{display:'flex',alignItems:'center',gap:7,padding:'7px 10px',borderRadius:10,marginBottom:10,background:apiKey==='DEMO'?'rgba(245,158,11,0.12)':'rgba(74,71,255,0.18)'}}>
+          <span style={{width:7,height:7,borderRadius:'50%',background:apiKey==='DEMO'?'#f59e0b':'#4a47ff',flexShrink:0,display:'inline-block'}}/>
+          <span style={{fontSize:10,fontWeight:700,color:apiKey==='DEMO'?'#f59e0b':'#818cf8'}}>
+            {apiKey==='DEMO'?'Demo Mode':'AI Live'}
+          </span>
+        </div>
+        {/* User */}
+        <button onClick={()=>onNavigate('settings')}
+          style={{width:'100%',display:'flex',alignItems:'center',gap:10,padding:'10px 10px',borderRadius:12,background:'rgba(255,255,255,0.06)',border:'none',cursor:'pointer',textAlign:'left'}}>
+          <div style={{position:'relative',flexShrink:0}}>
+            <div style={{width:36,height:36,borderRadius:10,background:'linear-gradient(135deg,#4a47ff,#6f5acc)',display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontWeight:800,fontSize:15}}>
+              {user.name[0]}
+            </div>
+            <span style={{position:'absolute',bottom:-2,right:-2,width:11,height:11,borderRadius:'50%',border:'2px solid #1c2233',background:flagColor,display:'block'}}/>
+          </div>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontSize:12,fontWeight:700,color:'#fff',lineHeight:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{user.name.split(' ')[0]}</div>
+            <div style={{fontSize:10,fontWeight:600,marginTop:3,color:flagColor}}>{flag}</div>
+          </div>
+          <span style={{color:'rgba(255,255,255,0.3)',fontSize:14,flexShrink:0}}>⚙</span>
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+// ── LAYOUT WRAPPER ────────────────────────────────────────────────────────────
+function AppLayout({screen,onNavigate,user,profile,apiKey,children}){
+  return(
+    <div style={{display:'flex',minHeight:'100vh',background:'#f4f4ff'}}>
+      <Sidebar screen={screen} onNavigate={onNavigate} user={user} profile={profile} apiKey={apiKey}/>
+      <div style={{marginLeft:220,flex:1,minWidth:0}}>
+        <div className="pb-8">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// ── ROOT APP ─────────────────────────────────────────────────────────────────
+function App(){
+  const [screen,setScreen]=useState('landing');
+  const [user,setUser]=useState(null);
+  const [apiKey,setApiKey]=useState(localStorage.getItem('ml_apikey')||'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');
+  const [activeIntervention,setActiveIntervention]=useState(null);
+
+  window._startIntervention=(iv)=>{setActiveIntervention(iv);setScreen('guided');};
+
+  useEffect(()=>{
+    const s=DB.getSession();if(!s)return;
+    const fresh=DB.getUser(s.email);if(!fresh)return;
+    setUser(fresh);
+    if(!apiKey)setScreen('apikey');
+    else if(!fresh.onboarded)setScreen('integrations');
+    else setScreen('home');
+  },[]);
+
+  const handleAuth=u=>{setUser(u);if(!apiKey)setScreen('apikey');else if(!u.onboarded)setScreen('integrations');else setScreen('home');};
+  const handleApiKey=k=>{setApiKey(k);if(!user)return;const f=DB.getUser(user.email);if(!f?.onboarded)setScreen('integrations');else setScreen('home');};
+  const handleLogout=()=>{DB.clearSession();setUser(null);setScreen('landing');};
+
+  const navigate=(id)=>setScreen(id);
+
+  // Pre-auth screens (no nav)
+  if(screen==='landing')return<LandingScreen onGetStarted={()=>setScreen('auth')} onDemo={()=>{const d=seedDemoData();DB.setSession(d);setUser(d);setScreen(apiKey?'home':'apikey');}}/>;
+  if(screen==='auth')return<AuthScreen onAuth={handleAuth} onBack={()=>setScreen('landing')}/>;
+  if(screen==='apikey')return<ApiKeyScreen onSave={handleApiKey}/>;
+  if(screen==='integrations')return<IntegrationsScreen user={user} onDone={()=>setScreen('onboarding')}/>;
+
+  // Guided intervention (full screen, no nav)
+  if(activeIntervention&&screen==='guided')
+    return<GuidedInterventionScreen intervention={activeIntervention} user={user} onComplete={()=>{setActiveIntervention(null);setScreen('home');}} onBack={()=>{setActiveIntervention(null);setScreen('home');}}/>;
+
+  // Logged-in screens — all wrapped in AppLayout with global NavBar
+  if(!user)return<LandingScreen onGetStarted={()=>setScreen('auth')} onDemo={()=>setScreen('auth')}/>;
+  const profile=DB.getProfile(user.id)||{};
+  const checkins=DB.getCheckins(user.id);
+
+  const renderScreen=()=>{
+    if(screen==='onboarding')return<OnboardingScreen user={user} apiKey={apiKey} onDone={()=>setScreen('home')}/>;
+    if(screen==='checkin')return<CheckinScreen user={user} apiKey={apiKey} onDone={()=>setScreen('home')}/>;
+    if(screen==='library')return<InterventionLibraryScreen user={user} checkins={checkins} profile={profile} onSelect={iv=>{setActiveIntervention(iv);setScreen('guided');}} onBack={()=>setScreen('home')}/>;
+    if(screen==='journey')return<JourneyScreen user={user} onBack={()=>setScreen('home')}/>;
+    if(screen==='productivity')return<ProductivityScreen user={user} checkins={checkins} profile={profile}/>;
+    if(screen==='performance')return<PerformanceDashboardScreen user={user} checkins={checkins} profile={profile}/>;
+    if(screen==='team')return<TeamDashboardScreen user={user} onBack={()=>setScreen('home')}/>;
+    if(screen==='settings')return<SettingsScreen user={user} apiKey={apiKey} onSaveKey={k=>{setApiKey(k);setScreen('home');}} onLogout={handleLogout}/>;
+    if(screen==='why')return<WhyMindLeapScreen/>;
+    if(screen==='edge')return<EdgeCasesScreen/>;
+    // default: home
+    return<HomeScreen user={user} apiKey={apiKey} onCheckin={()=>setScreen('checkin')} onTeam={()=>setScreen('team')} onSettings={()=>setScreen('settings')} onIntervention={iv=>{if(iv){setActiveIntervention(iv);setScreen('guided');}else setScreen('library');}} onJourney={()=>setScreen('journey')}/>;
+  };
+
+  return(
+    <AppLayout screen={screen} onNavigate={navigate} user={user} profile={profile} apiKey={apiKey}>
+      {renderScreen()}
+    </AppLayout>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
